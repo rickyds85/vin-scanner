@@ -25,7 +25,7 @@ import zxingcpp
 
 st.set_page_config(page_title="Test Don't Guess", page_icon="⚡", layout="wide")
 
-APP_VERSION = "2026-12-04"
+APP_VERSION = "2026-12-05"
 WHATS_NEW = [
     "Email or text the report to the customer (needs the email/text setup in Secrets)",
     "Job photos: attach pictures to the job; they go on the customer report",
@@ -188,6 +188,10 @@ WHATS_NEW = [
     "✅ Confirmed (from you, the open car, your scan data and notes) and ⚠️ Assumed - check this. It won't state sensor types, "
     "engine codes, pinouts, wire colors, torque or voltages from memory; it says to verify them in ALLDATA / ProDemand / Identifix. "
     "When you correct it, the correction is remembered and the wrong earlier answer stops being fed back to the AI",
+    "NEW: 📼 Record, replay and known-good compare on the scanner screen — ⏺ Record this run saves every reading with the car "
+    "(tick 🟢 for a healthy run), ▶ Replay plays it back as graphs you can scrub, and ⚖️ Compare live with this lays a known-good "
+    "run behind your live graphs (green band) and lists every reading that's outside the range; 🤖 Give this to the AI lets every "
+    "answer use the comparison",
 ]
 
 st.markdown(
@@ -4892,6 +4896,27 @@ BLE_DASHBOARD_HTML = r'''<!doctype html>
   .chart .lg .lv { margin-left:4px; font-family:monospace; }
   .chart .lgx { cursor:pointer; color:var(--muted); padding:0 5px; }
   .note { font-size:.72rem; color:var(--s); font-weight:400; }
+  .recbar { display:flex; flex-wrap:wrap; gap:8px; align-items:center; margin:2px 0 10px; padding:8px 10px; border:1px solid var(--line); border-radius:8px; background:var(--card); font-size:.8rem; color:var(--muted); }
+  .recbar button { padding:5px 10px; font-size:.78rem; background:var(--card); color:var(--w); border:1px solid var(--line); }
+  .recbar button.on { border-color:var(--r); color:var(--r); }
+  .recbar input[type=text], .recbar input:not([type]), .recbar select { background:var(--card); color:var(--w); border:1px solid var(--line); border-radius:6px; padding:5px 8px; font-size:.8rem; max-width:240px; }
+  .recbar .sep { flex:1 1 20px; }
+  .recbar .rmsg { flex-basis:100%; color:var(--g); }
+  #cmpBox, #rpBox { display:none; margin:0 0 12px; padding:8px 10px; border:1px solid var(--line); border-radius:8px; background:var(--card); font-size:.82rem; color:var(--w); }
+  #cmpBox .hd2, #rpBox .hd2 { display:flex; flex-wrap:wrap; gap:8px; align-items:center; margin-bottom:6px; }
+  #cmpBox .hd2 .sep, #rpBox .hd2 .sep { flex:1 1 10px; }
+  #cmpBox button, #rpBox button { padding:4px 10px; font-size:.78rem; background:var(--card); color:var(--w); border:1px solid var(--line); }
+  .cmpscroll { max-height:260px; overflow:auto; }
+  .cmpt { width:100%; border-collapse:collapse; font-size:.8rem; }
+  .cmpt th { text-align:left; color:var(--muted); font-weight:500; padding:3px 6px; position:sticky; top:0; background:var(--card); }
+  .cmpt td { padding:3px 6px; border-top:1px solid var(--line); }
+  .cmpt tr.high td, .cmpt tr.low td { color:var(--r); font-weight:600; }
+  #rpBox .chips { display:flex; flex-wrap:wrap; gap:5px; max-height:92px; overflow:auto; margin:4px 0 8px; }
+  #rpBox .chip { padding:3px 8px; font-size:.74rem; border-radius:12px; }
+  #rpBox .chip.on { border-color:var(--g) !important; color:var(--g) !important; background:rgba(16,185,129,.14) !important; }
+  #rpBox .rpctl { display:flex; flex-wrap:wrap; gap:8px; align-items:center; }
+  #rpBox .rpctl input[type=range] { flex:1 1 160px; }
+  #rpBox select { background:var(--card); color:var(--w); border:1px solid var(--line); border-radius:6px; padding:3px; }
 </style>
 <style>
 /* ===== 2026 design pass: dark-glass override (keeps every rule above, restyles on top) ===== */
@@ -4968,6 +4993,9 @@ canvas.tplot { background: rgba(15,22,36,.85); border: 1px solid var(--line); bo
   <div id="graphs">
     <div class="gbar" id="gbar">📈 Tap any reading to graph it live (up to 4 at once).</div>
     <div id="charts"></div>
+    <div class="recbar" id="recbar"></div>
+    <div id="cmpBox"></div>
+    <div id="rpBox"></div>
   </div>
   <div id="liveGrid" class="grid"></div>
 
@@ -5030,6 +5058,7 @@ window.addEventListener("message", (e) => {
     ((a.learned_id || "") !== (ARGS.learned_id || "") && a.learned_id !== myLearnedId);
   if (a.vmake !== ARGS.vmake || a.vmodel !== ARGS.vmodel || String(a.year) !== String(ARGS.year)) autoHuntTried = false;
   ARGS = a;
+  if (typeof onRecArgs === "function") onRecArgs(a);
   if (changed && connected) buildEnhanced();
   if (a.ai && a.ai.id && a.ai.id !== lastAiShown) {
     lastAiShown = a.ai.id;
@@ -5093,6 +5122,7 @@ function setTile(id, text, n) {
 // ===================== Live graphs =====================
 // Every numeric reading is recorded (last ~10 min), so a graph opened later already has history.
 const HIST = {}, HIST_MAX = 4000;
+let LREC = null;   // a scanner-screen recording in progress (see 📼 below)
 let graphSel = [], graphWin = 60, frozenAt = null, hoverT = null, graphMerge = false;
 const MERGE_COLORS = ["#22D3EE", "#F59E0B", "#EC4899", "#34D399", "#A78BFA", "#F87171"];
 const maxG = () => (graphMerge ? 6 : 4);   // separate graphs: 4 stacked; merged: up to 6 lines on one chart
@@ -5112,6 +5142,7 @@ function recordHist(id, text) {
   const h = HIST[id] || (HIST[id] = []);
   h.push([performance.now() / 1000, v]);
   if (h.length > HIST_MAX) h.splice(0, h.length - HIST_MAX);
+  if (LREC) recAdd(id, v);
 }
 function unitOf(id) { const t = shown[id] || ""; const u = t.replace(/,/g, "").replace(/^[^0-9-]*-?[0-9.]+\s*/, "").trim(); return u.length <= 8 ? u : ""; }
 function fmtNum(v) { const a = Math.abs(v); return a >= 100 ? Math.round(v).toString() : a >= 10 ? v.toFixed(1) : v.toFixed(2); }
@@ -5192,7 +5223,7 @@ function drawMerged(now, t0, gridC, textC) {
   if (cv.width !== Math.round(W * dpr) || cv.height !== Math.round(H * dpr)) { cv.width = Math.round(W * dpr); cv.height = Math.round(H * dpr); }
   const g = cv.getContext("2d"); g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, W, H);
   const L = 44, R = 8, T = 6, B = 16, pw = W - L - R, ph = H - T - B;
-  const tr = graphSel.map((id, i) => ({ id, color: MERGE_COLORS[i % MERGE_COLORS.length], u: unitOf(id),
+  const tr = graphSel.map((id, i) => ({ id, color: MERGE_COLORS[i % MERGE_COLORS.length], u: unitOf(id), band: refBand(id),
     pts: (HIST[id] || []).filter((p) => p[0] >= t0 && p[0] <= now) }));
   const units = new Set(tr.map((t) => t.u).filter(Boolean)), shared = units.size <= 1;
   box.querySelector(".mnote").textContent = shared ? (units.size ? `all in ${[...units][0]} · same scale` : "same scale") : "different units · each line has its own scale";
@@ -5205,8 +5236,9 @@ function drawMerged(now, t0, gridC, textC) {
     if (hi - lo < 1e-9) { lo -= 1; hi += 1; } else { const pad = (hi - lo) * 0.08; lo -= pad; hi += pad; }
     return [lo, hi];
   };
-  const all = shared ? range(have.flatMap((t) => t.pts)) : null;
-  have.forEach((t) => { t.r = all || range(t.pts); });
+  const withBand = (t) => (t.band ? t.pts.concat([[0, t.band.lo], [0, t.band.hi]]) : t.pts);
+  const all = shared ? range(have.flatMap(withBand)) : null;
+  have.forEach((t) => { t.r = all || range(withBand(t)); });
   const u = units.size === 1 ? " " + [...units][0] : "";
   let mn = Infinity, mx = -Infinity;
   have.forEach((t) => t.pts.forEach((p) => { if (p[1] < mn) mn = p[1]; if (p[1] > mx) mx = p[1]; }));
@@ -5226,6 +5258,12 @@ function drawMerged(now, t0, gridC, textC) {
   }
   g.textAlign = "left"; g.textBaseline = "alphabetic"; g.fillText(`-${graphWin >= 60 ? graphWin / 60 + " min" : graphWin + " s"}`, L, H - 3);
   g.textAlign = "right"; g.fillText(frozenAt ? "frozen" : "now", L + pw, H - 3);
+  have.forEach((t) => {   // ⚖️ known-good range: dashed lines in the reading's own color
+    if (!t.band) return;
+    g.save(); g.strokeStyle = t.color; g.globalAlpha = 0.55; g.lineWidth = 1; g.setLineDash([4, 4]);
+    [t.band.lo, t.band.hi].forEach((v) => { const y = Yof(t, v); g.beginPath(); g.moveTo(L, y); g.lineTo(L + pw, y); g.stroke(); });
+    g.restore();
+  });
   g.lineWidth = 2; g.lineJoin = "round";
   have.forEach((t) => {
     g.strokeStyle = t.color; g.beginPath();
@@ -5261,6 +5299,8 @@ function drawCharts() {
     if (!pts.length) { g.fillStyle = textC; g.font = "12px sans-serif"; g.fillText("Waiting for data…", L, T + ph / 2); box.querySelector(".rng").textContent = ""; return; }
     let lo = Math.min(...pts.map((p) => p[1])), hi = Math.max(...pts.map((p) => p[1]));
     box.querySelector(".rng").textContent = `min ${fmtNum(lo)} · max ${fmtNum(hi)}${u ? " " + u : ""}`;
+    const bd = refBand(id);   // ⚖️ the known-good range, when comparing
+    if (bd) { lo = Math.min(lo, bd.lo); hi = Math.max(hi, bd.hi); }
     if (hi - lo < 1e-9) { lo -= 1; hi += 1; } else { const pad = (hi - lo) * 0.08; lo -= pad; hi += pad; }
     const X = (t) => L + (t - t0) / graphWin * pw, Y = (v) => T + (1 - (v - lo) / (hi - lo)) * ph;
     // recessive grid + y labels
@@ -5268,6 +5308,11 @@ function drawCharts() {
     for (let k = 0; k <= 2; k++) { const v = lo + (hi - lo) * k / 2, y = Y(v); g.beginPath(); g.moveTo(L, y); g.lineTo(L + pw, y); g.stroke(); g.fillText(fmtNum(v), L - 4, y); }
     g.textAlign = "left"; g.textBaseline = "alphabetic"; g.fillText(`-${graphWin >= 60 ? graphWin / 60 + " min" : graphWin + " s"}`, L, H - 3);
     g.textAlign = "right"; g.fillText(frozenAt ? "frozen" : "now", L + pw, H - 3);
+    if (bd) {
+      const y1 = Y(bd.hi), y2 = Y(bd.lo);
+      g.fillStyle = "rgba(16,185,129,.16)"; g.fillRect(L, y1, pw, Math.max(2, y2 - y1));
+      g.fillStyle = textC; g.font = "9px sans-serif"; g.textAlign = "left"; g.textBaseline = "top"; g.fillText("known-good range", L + 3, y1 + 2);
+    }
     // line
     g.strokeStyle = color; g.lineWidth = 2; g.lineJoin = "round"; g.beginPath();
     pts.forEach((p, i) => (i ? g.lineTo(X(p[0]), Y(p[1])) : g.moveTo(X(p[0]), Y(p[1])))); g.stroke();
@@ -5292,6 +5337,258 @@ function drawCharts() {
   });
 }
 setInterval(() => { if (graphSel.length && !frozenAt) drawCharts(); }, 250);
+
+// ===================== 📼 Record · replay · known-good compare =====================
+// Record a run (every reading that comes in), save it with the car, replay it later, or lay it behind the live graphs as the
+// "known-good" range (like the Launch / Topdon Save Sample + Compare Sample).
+const skey = (id) => (/^oem\d+$/.test(id) ? "oem:" + (LABEL[id] || id) : id);   // factory readings are numbered fresh each connect: match them by name
+let RECS = [], REF = null, REPLAY = null, recMsg = "", lastRecOpen = null, recSig = "", recSelId = "", recDraft = { name: "", good: false };
+const fmtDur = (s) => { s = Math.max(0, Math.round(s)); return Math.floor(s / 60) + ":" + String(s % 60).padStart(2, "0"); };
+function recAdd(id, v) {
+  const k = skey(id), a = LREC.s[k] || (LREC.s[k] = { id, pts: [] });
+  if (a.pts.length < 40000) a.pts.push([performance.now() / 1000 - LREC.t0, v]);
+}
+function thin(pts, max) {
+  if (pts.length <= max) return pts;
+  const out = [], step = pts.length / max;
+  for (let i = 0; i < max; i++) out.push(pts[Math.floor(i * step)]);
+  out.push(pts[pts.length - 1]);
+  return out;
+}
+function startRec() { LREC = { t0: performance.now() / 1000, s: {} }; recMsg = ""; renderRecBar(); }
+function stopRec(save) {
+  const r = LREC; LREC = null;
+  if (!save || !r) { recMsg = ""; renderRecBar(); return; }
+  const dur = performance.now() / 1000 - r.t0, series = {};
+  for (const [k, a] of Object.entries(r.s)) {
+    if (a.pts.length < 3) continue;
+    series[k] = { label: LABEL[a.id] || a.id, unit: unitOf(a.id),
+      pts: thin(a.pts, 500).map((p) => [Math.round(p[0] * 10) / 10, Math.round(p[1] * 1000) / 1000]) };
+  }
+  const n = Object.keys(series).length;
+  if (!n) { recMsg = "Nothing was recorded — connect to the car, let live data run, then try again."; renderRecBar(); return; }
+  const name = (recDraft.name || "").trim() || ((ARGS.vehicle || "Recording") + " " + new Date().toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" }));
+  sendValue({ type: "rec_save", id: "rs-" + Date.now(), rec: { name, dur: Math.round(dur), good: !!recDraft.good, series } });
+  recMsg = `Saving “${name}” (${n} readings, ${fmtDur(dur)})…`;
+  recDraft = { name: "", good: false };
+  renderRecBar();
+}
+function renderRecBar() {
+  const el = $("recbar"); if (!el) return;
+  if (!recSelId || !RECS.some((r) => r.id === recSelId)) recSelId = RECS.length ? RECS[0].id : "";
+  const opts = RECS.map((r) => `<option value="${esc(r.id)}"${r.id === recSelId ? " selected" : ""}>${r.good ? "🟢 " : ""}${esc(r.name)} · ${esc(r.at || "")} · ${fmtDur(r.dur)}${r.same ? "" : " · other car"}</option>`).join("");
+  const sel = RECS.find((r) => r.id === recSelId);
+  el.innerHTML =
+    (LREC
+      ? `<b style="color:var(--r)">⏺ Recording <span id="recTime">0:00</span></b><button id="recStop" class="on">⏹ Stop &amp; save</button><button id="recCancel">Cancel</button>`
+      : `<button id="recStart">⏺ Record this run</button><input id="recName" placeholder="Name it (optional)" value="${esc(recDraft.name)}" maxlength="60">` +
+        `<label><input type="checkbox" id="recGood"${recDraft.good ? " checked" : ""}> 🟢 this is a healthy / normal run</label>`) +
+    (RECS.length
+      ? `<span class="sep"></span><select id="recSel">${opts}</select><button id="recPlay">▶ Replay</button><button id="recCmp">⚖️ Compare live with this</button>` +
+        `<button id="recFlag">${sel && sel.good ? "⚪ Not known-good" : "🟢 Mark known-good"}</button><button id="recDel">🗑 Delete</button>`
+      : `<span>Nothing saved yet — record a healthy run first, then compare against it later.</span>`) +
+    (recMsg ? `<span class="rmsg">${esc(recMsg)}</span>` : "");
+  updateRecTime();
+}
+function updateRecTime() { const t = $("recTime"); if (t && LREC) t.textContent = fmtDur(performance.now() / 1000 - LREC.t0) + " · " + Object.keys(LREC.s).length + " readings"; }
+setInterval(updateRecTime, 1000);
+function openRec(mode) {
+  if (!recSelId) return;
+  recMsg = "Loading…"; renderRecBar();
+  sendValue({ type: "rec_open", id: "ro-" + Date.now(), rid: recSelId, mode });
+}
+function onRecArgs(a) {
+  if (Array.isArray(a.recs)) {
+    const sig = JSON.stringify(a.recs);
+    if (sig !== recSig) { recSig = sig; RECS = a.recs; if (recMsg.startsWith("Saving")) recMsg = "✅ Saved."; renderRecBar(); }
+  }
+  const o = a.rec_open;
+  if (o && o.req && o.req !== lastRecOpen) {
+    lastRecOpen = o.req;
+    if (!o.series) { recMsg = "Couldn't load that recording."; renderRecBar(); return; }
+    if (o.mode === "replay") startReplay(o); else startCompare(o);
+  }
+}
+document.addEventListener("click", (e) => {
+  const id = e.target && e.target.id;
+  if (!id) return;
+  if (id === "recStart") startRec();
+  else if (id === "recStop") stopRec(true);
+  else if (id === "recCancel") stopRec(false);
+  else if (id === "recPlay") openRec("replay");
+  else if (id === "recCmp") openRec("compare");
+  else if (id === "recFlag") { const r = RECS.find((x) => x.id === recSelId); if (r) sendValue({ type: "rec_flag", id: "rf-" + Date.now(), rid: r.id, good: !r.good }); }
+  else if (id === "recDel") { if (recSelId && confirm("Delete this recording for good?")) sendValue({ type: "rec_delete", id: "rd-" + Date.now(), rid: recSelId }); }
+  else if (id === "cmpStop") { REF = null; renderCmp(); drawCharts(); }
+  else if (id === "cmpAi") sendCompareToAi();
+  else if (id === "rpClose") { REPLAY = null; renderReplay(); }
+  else if (id === "rpPlay") { if (REPLAY) { if (REPLAY.t >= REPLAY.dur) REPLAY.t = 0; REPLAY.playing = !REPLAY.playing; renderReplayControls(); } }
+});
+document.addEventListener("input", (e) => {
+  const id = e.target && e.target.id;
+  if (id === "recName") recDraft.name = e.target.value;
+  else if (id === "recGood") recDraft.good = e.target.checked;
+  else if (id === "rpSlide" && REPLAY) { REPLAY.t = (+e.target.value) / 10; drawReplay(); }
+});
+document.addEventListener("change", (e) => {
+  const id = e.target && e.target.id;
+  if (id === "recSel") { recSelId = e.target.value; renderRecBar(); }
+  else if (id === "recGood") recDraft.good = e.target.checked;
+  else if (id === "rpSpeed" && REPLAY) REPLAY.speed = +e.target.value;
+  else if (id === "rpWin" && REPLAY) { REPLAY.win = +e.target.value; drawReplay(); }
+});
+
+// ----- known-good compare -----
+const pctl = (sorted, p) => sorted[Math.min(sorted.length - 1, Math.max(0, Math.round(p * (sorted.length - 1))))];
+function startCompare(o) {
+  const series = {};
+  for (const [k, s] of Object.entries(o.series || {})) {
+    const vs = (s.pts || []).map((p) => p[1]).filter((v) => isFinite(v)).sort((a, b) => a - b);
+    if (vs.length < 3) continue;
+    series[k] = { label: s.label || k, unit: s.unit || "", lo: pctl(vs, 0.02), hi: pctl(vs, 0.98), mn: vs[0], mx: vs[vs.length - 1], med: pctl(vs, 0.5) };
+  }
+  REF = { name: o.name || "saved run", vehicle: o.vehicle || "", series };
+  recMsg = ""; renderRecBar(); renderCmp(); drawCharts();
+}
+function refBand(id) { if (!REF) return null; const s = REF.series[skey(id)]; return s ? { lo: s.lo, hi: s.hi } : null; }
+function liveNow(id) {
+  const h = HIST[id]; if (!h || !h.length) return null;
+  const p = h[h.length - 1];
+  return performance.now() / 1000 - p[0] < 6 ? p[1] : null;
+}
+function cmpRows() {
+  const rows = [], seen = new Set();
+  for (const id of Object.keys(HIST)) {
+    const k = skey(id); if (seen.has(k)) continue;
+    const s = REF.series[k]; if (!s) continue;
+    const v = liveNow(id); if (v == null) continue;
+    seen.add(k);
+    const pad = Math.max((s.hi - s.lo) * 0.1, Math.abs(s.med) * 0.02, 0.05);
+    rows.push({ id, label: s.label, unit: s.unit, v, lo: s.lo, hi: s.hi, st: v < s.lo - pad ? "low" : v > s.hi + pad ? "high" : "ok" });
+  }
+  rows.sort((a, b) => (a.st === "ok") - (b.st === "ok") || a.label.localeCompare(b.label));
+  return rows;
+}
+function renderCmp() {
+  const el = $("cmpBox"); if (!el) return;
+  if (!REF) { el.innerHTML = ""; el.style.display = "none"; return; }
+  el.style.display = "block";
+  el.innerHTML = `<div class="hd2"><b>⚖️ Live vs known-good: ${esc(REF.name)}</b>${REF.vehicle ? ` <span class="note">${esc(REF.vehicle)}</span>` : ""}` +
+    `<span class="sep"></span><button id="cmpAi">🤖 Give this to the AI</button><button id="cmpStop">✕ Stop comparing</button></div>` +
+    `<div class="note">Compare like with like — idle with idle, warm with warm, same load. The green band on a graph is the range the known-good run stayed in.</div>` +
+    `<div id="cmpRows"></div>`;
+  updateCmp();
+}
+function updateCmp() {
+  const el = $("cmpRows"); if (!el || !REF) return;
+  const rows = cmpRows();
+  if (!rows.length) { el.innerHTML = `<div class="note">Waiting for live readings that this recording also has…</div>`; return; }
+  const bad = rows.filter((r) => r.st !== "ok").length;
+  el.innerHTML = `<div style="margin:4px 0">${bad ? `<b style="color:var(--r)">⚠️ ${bad} reading${bad > 1 ? "s" : ""} outside the known-good range</b>` : `<b style="color:var(--g)">✅ All ${rows.length} readings are inside the known-good range</b>`}</div>` +
+    `<div class="cmpscroll"><table class="cmpt"><tr><th>Reading</th><th>Now</th><th>Known-good</th><th></th></tr>` +
+    rows.map((r) => `<tr class="${r.st}"><td>${esc(r.label)}</td><td>${fmtNum(r.v)}${r.unit ? " " + esc(r.unit) : ""}</td><td>${fmtNum(r.lo)} – ${fmtNum(r.hi)}</td><td>${r.st === "ok" ? "✓" : r.st === "high" ? "⬆ high" : "⬇ low"}</td></tr>`).join("") +
+    `</table></div>`;
+}
+setInterval(() => { if (REF) updateCmp(); }, 1500);
+function sendCompareToAi() {
+  if (!REF) return;
+  const rows = cmpRows();
+  if (!rows.length) { recMsg = "No live readings to compare yet."; renderRecBar(); return; }
+  const bad = rows.filter((r) => r.st !== "ok");
+  const f = (r) => `${r.label}: now ${fmtNum(r.v)}${r.unit ? " " + r.unit : ""}, known-good ${fmtNum(r.lo)}–${fmtNum(r.hi)} (${r.st})`;
+  const text = `KNOWN-GOOD COMPARISON (taken ${new Date().toLocaleTimeString()}, live data on ${ARGS.vehicle || "this car"} vs the saved run “${REF.name}”${REF.vehicle ? " from " + REF.vehicle : ""}). ` +
+    `The technician should be comparing like with like (same warm-up and load); do not assume it is. ${rows.length - bad.length} of ${rows.length} readings are inside the known-good range. ` +
+    (bad.length ? "OUTSIDE: " + bad.slice(0, 25).map(f).join("; ") + "." : "Nothing is outside the range.");
+  sendValue({ type: "rec_compare", id: "rc-" + Date.now(), text });
+  recMsg = "Sent — every AI answer now knows about this comparison."; renderRecBar();
+}
+
+// ----- replay -----
+function startReplay(o) {
+  const keys = Object.keys(o.series || {}).filter((k) => (o.series[k].pts || []).length > 1);
+  if (!keys.length) { recMsg = "That recording has no readings."; renderRecBar(); return; }
+  const pref = ["rpm", "spd", "tps", "load", "map", "maf", "ect", "stft1", "ltft1", "o2b1s1", "o2b2s1", "volt"];
+  let sel = pref.filter((k) => keys.includes(k)).slice(0, 4);
+  if (!sel.length) sel = keys.slice(0, 4);
+  const dur = Math.max(...keys.map((k) => o.series[k].pts[o.series[k].pts.length - 1][0]), 1);
+  REPLAY = { name: o.name || "recording", vehicle: o.vehicle || "", at: o.at || "", series: o.series, keys, dur, t: 0, playing: true, speed: 1, win: 30, sel, last: performance.now() };
+  recMsg = ""; renderRecBar(); renderReplay();
+  const b = $("rpBox"); if (b && b.scrollIntoView) b.scrollIntoView({ block: "nearest" });
+}
+function renderReplay() {
+  const el = $("rpBox"); if (!el) return;
+  if (!REPLAY) { el.innerHTML = ""; el.style.display = "none"; return; }
+  const R = REPLAY;
+  el.style.display = "block";
+  el.innerHTML = `<div class="hd2"><b>▶ Replay: ${esc(R.name)}</b> <span class="note">${esc(R.vehicle)} ${esc(R.at)} · ${fmtDur(R.dur)} · ${R.keys.length} readings</span><span class="sep"></span><button id="rpClose">✕ Close replay</button></div>` +
+    `<div class="chips" id="rpChips"></div>` +
+    `<div class="chart merged"><div class="lgd" id="rpLgd"></div><canvas id="rpCanvas"></canvas></div>` +
+    `<div class="rpctl"><button id="rpPlay"></button><input type="range" id="rpSlide" min="0" max="${Math.round(R.dur * 10)}" value="0"><span id="rpTime"></span>` +
+    `<select id="rpSpeed"><option value="1">1×</option><option value="2">2×</option><option value="4">4×</option><option value="0.5">½×</option></select>` +
+    `<select id="rpWin"><option value="15">15 s</option><option value="30" selected>30 s</option><option value="60">1 min</option><option value="180">3 min</option></select></div>`;
+  renderReplayChips(); renderReplayControls(); drawReplay();
+}
+function renderReplayChips() {
+  const R = REPLAY, el = $("rpChips"); if (!R || !el) return;
+  el.innerHTML = R.keys.map((k) => `<button class="chip${R.sel.includes(k) ? " on" : ""}" data-k="${esc(k)}">${esc(R.series[k].label || k)}</button>`).join("");
+}
+document.addEventListener("click", (e) => {
+  const c = e.target.closest && e.target.closest("#rpChips .chip");
+  if (!c || !REPLAY) return;
+  const k = c.dataset.k, i = REPLAY.sel.indexOf(k);
+  if (i >= 0) REPLAY.sel.splice(i, 1); else { if (REPLAY.sel.length >= 6) REPLAY.sel.shift(); REPLAY.sel.push(k); }
+  renderReplayChips(); drawReplay();
+});
+function renderReplayControls() {
+  const b = $("rpPlay"); if (b && REPLAY) b.textContent = REPLAY.playing ? "⏸ Pause" : "▶ Play";
+}
+setInterval(() => {
+  const R = REPLAY; if (!R) return;
+  const now = performance.now(), dt = (now - R.last) / 1000; R.last = now;
+  if (!R.playing) return;
+  R.t = Math.min(R.dur, R.t + dt * R.speed);
+  if (R.t >= R.dur) { R.playing = false; renderReplayControls(); }
+  const s = $("rpSlide"); if (s) s.value = Math.round(R.t * 10);
+  drawReplay();
+}, 100);
+function drawReplay() {
+  const R = REPLAY, cv = $("rpCanvas"); if (!R || !cv) return;
+  const css = getComputedStyle(document.documentElement), gridC = css.getPropertyValue("--line").trim(), textC = css.getPropertyValue("--muted").trim();
+  const dpr = window.devicePixelRatio || 1, W = cv.clientWidth, H = cv.clientHeight;
+  if (cv.width !== Math.round(W * dpr) || cv.height !== Math.round(H * dpr)) { cv.width = Math.round(W * dpr); cv.height = Math.round(H * dpr); }
+  const g = cv.getContext("2d"); g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, W, H);
+  const L = 44, Rr = 8, T = 6, B = 16, pw = W - L - Rr, ph = H - T - B, t1 = R.t, t0 = t1 - R.win;
+  const tm = $("rpTime"); if (tm) tm.textContent = fmtDur(t1) + " / " + fmtDur(R.dur);
+  const tr = R.sel.map((k, i) => ({ k, color: MERGE_COLORS[i % MERGE_COLORS.length], s: R.series[k], u: R.series[k].unit || "" }));
+  const units = new Set(tr.map((t) => t.u).filter(Boolean)), shared = units.size <= 1;
+  const range = (pts) => {
+    let lo = Infinity, hi = -Infinity;
+    for (const p of pts) { if (p[1] < lo) lo = p[1]; if (p[1] > hi) hi = p[1]; }
+    if (!isFinite(lo)) return [0, 1];
+    if (hi - lo < 1e-9) { lo -= 1; hi += 1; } else { const pad = (hi - lo) * 0.08; lo -= pad; hi += pad; }
+    return [lo, hi];
+  };
+  const all = shared && tr.length ? range(tr.flatMap((t) => t.s.pts)) : null;
+  tr.forEach((t) => { t.r = all || range(t.s.pts); });
+  const X = (t) => L + (t - t0) / R.win * pw, Y = (t, v) => T + (1 - (v - t.r[0]) / (t.r[1] - t.r[0])) * ph;
+  g.strokeStyle = gridC; g.lineWidth = 1; g.fillStyle = textC; g.font = "10px sans-serif"; g.textAlign = "right"; g.textBaseline = "middle";
+  for (let k = 0; k <= 2; k++) { const y = T + ph * (1 - k / 2); g.beginPath(); g.moveTo(L, y); g.lineTo(L + pw, y); g.stroke(); if (all) g.fillText(fmtNum(all[0] + (all[1] - all[0]) * k / 2), L - 4, y); }
+  g.textAlign = "left"; g.textBaseline = "alphabetic"; g.fillText(`-${R.win >= 60 ? R.win / 60 + " min" : R.win + " s"}`, L, H - 3);
+  g.textAlign = "right"; g.fillText(fmtDur(t1), L + pw, H - 3);
+  g.lineWidth = 2; g.lineJoin = "round";
+  let lg = "";
+  tr.forEach((t) => {
+    const pts = t.s.pts.filter((p) => p[0] >= t0 && p[0] <= t1);
+    let cur = null;
+    for (const p of t.s.pts) { if (p[0] <= t1) cur = p; else break; }
+    if (pts.length) { g.strokeStyle = t.color; g.beginPath(); pts.forEach((p, i) => (i ? g.lineTo(X(p[0]), Y(t, p[1])) : g.moveTo(X(p[0]), Y(t, p[1])))); g.stroke(); }
+    if (cur) { g.fillStyle = t.color; g.beginPath(); g.arc(X(cur[0]), Y(t, cur[1]), 3.5, 0, 7); g.fill(); }
+    lg += `<span class="lg"><i style="background:${t.color}"></i>${esc(t.s.label || t.k)} <b class="lv">${cur ? fmtNum(cur[1]) + (t.u ? " " + esc(t.u) : "") : "—"}</b></span>`;
+  });
+  const lgd = $("rpLgd"); if (lgd) lgd.innerHTML = lg || `<span class="note">Tap a reading above to graph it.</span>`;
+  g.strokeStyle = textC; g.beginPath(); g.moveTo(L + pw, T); g.lineTo(L + pw, T + ph); g.stroke();
+}
+renderRecBar();
 
 // ===================== ELM327 transport =====================
 const NORDIC = ["6e400001-b5a3-f393-e0a9-e50e24dcca9e", "6e400002-b5a3-f393-e0a9-e50e24dcca9e", "6e400003-b5a3-f393-e0a9-e50e24dcca9e"];
@@ -10680,6 +10977,25 @@ def pick_tests(answer: str, ran: list) -> list:
     return []
 
 
+def _rec_metas() -> list[dict]:
+  """Saved scanner recordings (small info only): this car's first, known-good ones before the rest, newest first within each."""
+  try:
+    rows = [dict(r.get("data") or {}) for r in store_list("livemeta", 100)]
+  except Exception:
+    return []
+  vin, car = str(ss.get("active_vin") or "").strip().upper(), _car_norm(ss.get("vehicle_info"))
+  out = []
+  for d in rows:
+    if not d.get("id"):
+      continue
+    v = str(d.get("vin") or "").strip().upper()
+    same = (v == vin) if (v and vin) else (bool(car) and _car_norm(d.get("vehicle")) == car)
+    out.append({"id": d["id"], "name": str(d.get("name") or "Recording")[:80], "at": d.get("at", ""), "dur": int(d.get("dur") or 0),
+                "good": bool(d.get("good")), "vehicle": d.get("vehicle", ""), "same": same})
+  out.sort(key=lambda d: (not d["same"], not d["good"]))
+  return out[:40]
+
+
 def handle_ble_event(ev: dict):
   if ev.get("type") == "batch":   # several scanner messages that left in the same instant: handle them in order, the AI request last
     _subs = [x for x in (ev.get("events") or []) if isinstance(x, dict)]
@@ -10706,6 +11022,51 @@ def handle_ble_event(ev: dict):
   elif ev.get("type") == "oem_learned":
     save_learned(ev)
     st.rerun()
+
+  elif ev.get("type") == "rec_save":   # 📼 a recorded run from the scanner screen
+    rec = ev.get("rec") or {}
+    series = {}
+    for k, v in (rec.get("series") or {}).items() if isinstance(rec.get("series"), dict) else []:
+      pts = [[float(a), float(b)] for a, b in ((p[0], p[1]) for p in (v.get("pts") or []) if isinstance(p, (list, tuple)) and len(p) >= 2)][:600]
+      if len(pts) >= 3 and len(series) < 150:
+        series[str(k)[:80]] = {"label": str(v.get("label") or k)[:80], "unit": str(v.get("unit") or "")[:12], "pts": pts}
+    if series:
+      rid = datetime.now().strftime("%Y%m%d%H%M%S")
+      meta = {"id": rid, "name": str(rec.get("name") or "Recording")[:80], "at": datetime.now().strftime("%Y-%m-%d %I:%M %p"),
+              "dur": int(rec.get("dur") or 0), "good": bool(rec.get("good")), "vin": ss.get("active_vin") or "",
+              "vehicle": ss.get("vehicle_info") or "", "n": len(series), "tech": ss.get("tech_user") or ""}
+      ok = store_put("livedata", rid, dict(meta, series=series))
+      store_put("livemeta", rid, meta)
+      ss._toast = (f"📼 Saved “{meta['name']}”" if ok else f"📼 Saved “{meta['name']}” on this device only (permanent storage isn't connected)")
+    else:
+      ss._toast = "📼 Nothing to save — no readings were recorded."
+    st.rerun()
+
+  elif ev.get("type") == "rec_open":   # load a saved run to replay it or to compare the live data against it
+    rid = re.sub(r"[^\w\-]", "", str(ev.get("rid") or ""))
+    d = (store_get("livedata", rid) if rid else None) or {}
+    ss.rec_open = {"req": ev.get("id"), "mode": "replay" if ev.get("mode") == "replay" else "compare",
+                   **{k: d.get(k) for k in ("name", "vehicle", "at", "series") if d.get(k)}}
+    st.rerun()
+
+  elif ev.get("type") == "rec_delete":
+    rid = re.sub(r"[^\w\-]", "", str(ev.get("rid") or ""))
+    if rid:
+      store_delete("livedata", rid)
+      store_delete("livemeta", rid)
+      ss._toast = "📼 Recording deleted"
+    st.rerun()
+
+  elif ev.get("type") == "rec_flag":   # mark / unmark as a known-good run
+    rid = re.sub(r"[^\w\-]", "", str(ev.get("rid") or ""))
+    m = store_get("livemeta", rid) if rid else None
+    if m:
+      store_put("livemeta", rid, dict(m, good=bool(ev.get("good"))))
+    st.rerun()
+
+  elif ev.get("type") == "rec_compare":   # the live-vs-known-good result, for every AI answer to use
+    ss.rec_compare = str(ev.get("text") or "")[:3500]
+    ss._toast = "⚖️ The comparison is saved — the AI will use it in its next answer"
 
   elif ev.get("type") == "log":
     for e in ev.get("entries") or []:
@@ -10865,7 +11226,8 @@ with _scan_box, guard("Vehicle Scan — scanner"):
                          oem=oem_sigs, oem_src=oem_repo, ai=ss.ble_ai,
                          vmake=_vd.get("Make", ""), vmodel=_vd.get("Model", ""),
                          learned=_learned.get("sigs") or [], learned_id=_learned.get("lid", ""),
-                         learned_ver=int(_learned.get("ver") or 0), key="ble", default=None)
+                         learned_ver=int(_learned.get("ver") or 0), recs=_rec_metas(), rec_open=ss.pop("rec_open", None),
+                         key="ble", default=None)
   if isinstance(event, dict) and event.get("id") and event["id"] != ss.ble_last_event:
     ss.ble_last_event = event["id"]
     handle_ble_event(event)
@@ -10898,18 +11260,23 @@ for setting these monitors if you are sure of them. Keep it under 300 words.
 # ========================================================
 # --- TAB 3: DIAGNOSE (STRATEGY + SCOPE LAB + COPILOT) ---
 # ========================================================
+def _rec_compare_text() -> str:
+  t = str(ss.get("rec_compare") or "").strip()
+  return ("\n" + t) if t else ""
+
+
 def scan_context(extra: str = "") -> str:
   """Everything the scanner captured + the shop's history and Knowledge notes, for the AI prompts."""
   tests = ("\nGuided test results: " + json.dumps(ss.test_results)) if ss.test_results else ""
   if not ss.ble_dtcs and not ss.scan_data:
-    return "No scanner data (codes entered by hand)." + tests + shop_context(extra) + diagram_context()
+    return "No scanner data (codes entered by hand)." + tests + shop_context(extra) + diagram_context() + _rec_compare_text()
   sd = ss.scan_data or {}
   pids = json.dumps(sd.get("pids") or {}, indent=0) if sd.get("pids") else "not captured"
   return (f"Scanner codes: {_fmt_dtcs(ss.ble_dtcs)}\n"
           f"I/M readiness: {sd.get('readiness') or 'not read'}\n"
           + ("".join("PLAUSIBILITY ALERT (reading that doesn't add up): " + f + "\n" for f in (sd.get("flags") or [])))
           + f"Mode $06 results: {sd.get('mode6') or 'not read'}\n"
-          + f"Live data snapshot at sync ({sd.get('at') or '?'}): {pids}" + tests + shop_context(extra) + diagram_context())
+          + f"Live data snapshot at sync ({sd.get('at') or '?'}): {pids}" + tests + shop_context(extra) + diagram_context() + _rec_compare_text())
 
 
 # ========================================================
@@ -13347,7 +13714,7 @@ with tab5, guard("Log tab"):
     with st.spinner("Gathering everything..."):
       _bk = {"app_version": APP_VERSION, "made": datetime.now().isoformat(),
              **{k: store_list_all(k) for k in ("job", "fix", "log", "drive", "drivereview", "jobphoto", "diagram", "wave", "csvwave", "know",
-                                               "chat", "sent", "problem", "oemmap", "link", "voice")}}
+                                               "chat", "sent", "problem", "oemmap", "link", "voice", "livemeta", "livedata")}}
       ss._backup = json.dumps(_bk)
       ss._backup_counts = " · ".join(f"{k}: {len(_bk.get(k) or [])}" for k in ("job", "fix", "log", "drive", "jobphoto", "wave", "chat", "know", "oemmap", "link"))
     st.toast("Backup ready — tap Download")
