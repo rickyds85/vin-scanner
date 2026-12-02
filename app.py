@@ -25,7 +25,7 @@ import zxingcpp
 
 st.set_page_config(page_title="Test Don't Guess", page_icon="⚡", layout="wide")
 
-APP_VERSION = "2026-12-05"
+APP_VERSION = "2026-12-06"
 WHATS_NEW = [
     "Email or text the report to the customer (needs the email/text setup in Secrets)",
     "Job photos: attach pictures to the job; they go on the customer report",
@@ -192,6 +192,12 @@ WHATS_NEW = [
     "(tick 🟢 for a healthy run), ▶ Replay plays it back as graphs you can scrub, and ⚖️ Compare live with this lays a known-good "
     "run behind your live graphs (green band) and lists every reading that's outside the range; 🤖 Give this to the AI lets every "
     "answer use the comparison",
+    "NEW: 🗺️ Fuel trim map — the ⛽ Fuel Trim test now also shows total trim on a load × RPM grid (green / yellow / red), one per bank, "
+    "so a vacuum leak (lean only at idle) and a fuel-delivery or MAF problem (lean at high load) stand out at a glance",
+    "NEW: 📈 MAF check across the whole range — on the 🌬️ VE / MAF tab, the MAF is compared with the airflow the MAP sensor says the "
+    "engine is pulling in every load × RPM cell, by itself while you drive, with a verdict you can send to the AI",
+    "NEW: 🗜️ Relative compression (experimental) on the 🔑 Cranking tab — reads the battery-voltage ripple while you crank with the engine "
+    "disabled. The app measures how fast your adapter can read the battery and tells you plainly if it's too slow for that engine",
 ]
 
 st.markdown(
@@ -4876,6 +4882,10 @@ BLE_DASHBOARD_HTML = r'''<!doctype html>
   .verdict { background:var(--bg); border-left:4px solid var(--y); padding:8px 10px; border-radius:4px; margin:8px 0; line-height:1.45; }
   .tsteps { color:var(--muted); font-size:.85rem; line-height:1.5; margin:4px 0 8px; }
   .tnum { font-size:1.6rem; font-weight:700; }
+  .maph { margin:16px 0 4px; font-size:.95rem; color:var(--w); }
+  .mapgrid td { font-family:monospace; font-size:.78rem; padding:5px 3px; } .mapgrid th { font-size:.68rem; padding:4px 3px; white-space:nowrap; }
+  .rcbars { margin:8px 0; } .rcb { display:flex; align-items:center; gap:8px; margin:3px 0; font-size:.8rem; }
+  .rcb span { width:62px; color:var(--muted); } .rcb i { display:block; height:12px; border-radius:3px; } .rcb b { font-family:monospace; }
   canvas.tplot { width:100%; height:180px; display:block; background:var(--card); border:1px solid var(--line); border-radius:6px; }
   .tile.warn { border-color: var(--r) !important; animation: plpulse 1.2s ease-in-out infinite; }
   @keyframes plpulse { 0%,100% { box-shadow: 0 0 0 0 rgba(255,70,70,.0); } 50% { box-shadow: 0 0 8px 1px rgba(255,70,70,.55); } }
@@ -8537,7 +8547,7 @@ function ftTick() {
   const has2 = fresh("stft2", 10) && num.stft2 != null;
   const t2 = has2 ? (num.stft2 ?? 0) + (num.ltft2 ?? 0) : null;
   T.ft.bins[c].b1.push(t1); if (t2 != null) T.ft.bins[c].b2.push(t2);
-  T.ft.bins.pts.push([num.load ?? num.absload, t1, t2, c]);
+  T.ft.bins.pts.push([num.load ?? num.absload, t1, t2, c, fresh("rpm", 3) ? num.rpm : null]);
   if (T.ft.bins.pts.length > 3000) T.ft.bins.pts.shift();
 }
 const avg = (a) => (a.length ? a.reduce((x, y) => x + y, 0) / a.length : null);
@@ -8580,7 +8590,7 @@ function ftAnalyze() {
   };
   return { a, notes, grade, enough, summary };
 }
-function ftHtml() {
+function ftHtmlBase() {
   const r = ftAnalyze(), B = T.ft.bins;
   const cell = (v) => `<td class="${gradeCls(ftGrade(v))}">${v == null ? "—" : fmtF(v) + "%"}</td>`;
   const rows = FT_BINS.map(([k, l]) => `<tr><td style="text-align:left">${l}</td>${cell(r.a[k].b1)}${cell(r.a[k].b2)}<td class="grade-n">${B ? B[k].b1.length : 0}</td></tr>`).join("");
@@ -8640,7 +8650,7 @@ function veTick() {
     }
   }
 }
-function veHtml() {
+function veHtmlBase() {
   const V = T.ve, L = engineLiters();
   const live = veSample();
   return `<div class="tsteps">Checks whether the MAF reading matches how much air the engine should pull. Engine warm. In a safe place, in 2nd or 3rd gear (or Low), go <b>wide-open throttle from ~2,000 to ~5,000 RPM</b>, then lift. Non-turbo engines should read about 75–90%.</div>
@@ -8653,6 +8663,105 @@ function veHtml() {
     <div class="note">Yellow = MAF actual (g/s) · Red = expected airflow at 85% VE. MAF well below red at WOT = under-reading MAF or restriction.</div>
     ${V.result ? `<div class="verdict"><span class="tnum ${gradeCls(V.result.grade)}">${V.result.ve.toFixed(0)}% VE</span> at ${Math.round(V.result.rpm)} RPM · <b class="${gradeCls(V.result.grade)}">${gradeTxt(V.result.grade)}</b><br>${V.result.verdict}</div>` : ""}`;
 }
+
+// ---------- 🗺️ Fuel trim map + 📈 MAF range check (load × RPM grids) ----------
+const MAP_RPM = [[0, 900, "Idle"], [900, 1500, "0.9–1.5k"], [1500, 2000, "1.5–2k"], [2000, 2500, "2–2.5k"], [2500, 3000, "2.5–3k"], [3000, 4000, "3–4k"], [4000, 1e9, "4k+"]];
+const MAP_LOAD = [[80, 1e9, "80–100%"], [60, 80, "60–80%"], [40, 60, "40–60%"], [20, 40, "20–40%"], [-1e9, 20, "0–20%"]];   // top row = heaviest load
+const binOf = (bins, v) => bins.findIndex(([lo, hi]) => v >= lo && v < hi);
+const GRID_BG = { g: "rgba(16,185,129,.22)", y: "rgba(245,158,11,.25)", r: "rgba(239,68,68,.30)", n: "transparent" };
+function gridHtml(cellFn, title) {
+  return `<div style="overflow-x:auto"><table class="ttab mapgrid"><tr><th style="text-align:left">${title}</th>${MAP_RPM.map((r) => `<th>${r[2]}</th>`).join("")}</tr>` +
+    MAP_LOAD.map((l, li) => `<tr><th style="text-align:left">${l[2]}</th>${MAP_RPM.map((r, ri) => {
+      const c = cellFn(li, ri);
+      return `<td style="background:${GRID_BG[c.g] || "transparent"}" title="${c.n || 0} samples">${c.txt}</td>`;
+    }).join("")}</tr>`).join("") + `</table></div>`;
+}
+function trimMapHtml() {
+  const B = T.ft.bins, pts = ((B && B.pts) || []).filter((p) => p[4] != null && p[0] != null);
+  const head = `<h4 class="maph">🗺️ Fuel trim map (total trim %, load × RPM)</h4>`;
+  if (!pts.length) return head + `<div class="note">Start recording above and drive — the map fills in as you hit different loads and RPMs.</div>`;
+  const one = (bank) => {
+    const g = MAP_LOAD.map(() => MAP_RPM.map(() => []));
+    for (const p of pts) {
+      const v = bank === 1 ? p[1] : p[2]; if (v == null) continue;
+      const li = binOf(MAP_LOAD, p[0]), ri = binOf(MAP_RPM, p[4]);
+      if (li >= 0 && ri >= 0) g[li][ri].push(v);
+    }
+    return gridHtml((li, ri) => {
+      const a = g[li][ri];
+      if (a.length < 5) return { txt: a.length ? `<span class="grade-n">${a.length}</span>` : "", g: "n", n: a.length };
+      const v = avg(a);
+      return { txt: (v > 0 ? "+" : "") + v.toFixed(1), g: ftGrade(v), n: a.length };
+    }, `Bank ${bank} · load ↓ RPM →`);
+  };
+  const has2 = pts.some((p) => p[2] != null);
+  return head + one(1) + (has2 ? one(2) : "") +
+    `<div class="note">Green within ±10% · yellow ±10–20% · red beyond · a grey number = not enough samples in that cell yet (needs 5). ` +
+    `Lean (+) only in the idle / low-load corner → vacuum leak after the MAF. Lean that grows toward high load and RPM → fuel delivery, or a MAF that under-reads at high flow. ` +
+    `Only one bank off → that bank's injectors, intake leak or O2 sensor.</div>`;
+}
+function ftHtml() { return ftHtmlBase() + trimMapHtml(); }
+
+T.mafmap = { cells: null, lastT: null };
+const newMafCells = () => MAP_LOAD.map(() => MAP_RPM.map(() => []));
+function mafTick() {
+  const M = T.mafmap; if (!M.cells) M.cells = newMafCells();
+  if (!fresh("maf", 2) || !fresh("map", 2) || !fresh("rpm", 2)) return;
+  if (numT.maf === M.lastT) return;
+  M.lastT = numT.maf;
+  const L = engineLiters(), rpm = num.rpm, maf = num.maf, mapPsi = num.map, load = num.load ?? num.absload;
+  if (!L || !(rpm >= 500) || !(maf > 0) || !(mapPsi > 0) || load == null) return;
+  if ((num.ect ?? 200) < 160) return;   // warm engine only
+  const iatF = fresh("iat", 10) && num.iat != null ? num.iat : 77, T_K = (iatF - 32) / 1.8 + 273.15;
+  const rho = (mapPsi / 0.145038) / (0.28705 * T_K);   // grams of air per liter in the intake manifold
+  const ve = maf / ((rpm / 120) * L * rho) * 100;     // MAF as a % of what the engine should pull at this MAP and RPM
+  if (!(ve > 10 && ve < 250)) return;
+  const li = binOf(MAP_LOAD, load), ri = binOf(MAP_RPM, rpm);
+  if (li < 0 || ri < 0) return;
+  const c = M.cells[li][ri]; c.push(ve); if (c.length > 400) c.shift();
+}
+function mafAnalyze() {
+  const M = T.mafmap; if (!M.cells) return null;
+  const all = [];
+  M.cells.forEach((row, li) => row.forEach((a, ri) => { if (a.length >= 5) all.push({ li, ri, v: avg(a), n: a.length }); }));
+  if (all.length < 2) return { enough: false };
+  const A = (arr) => (arr.length ? avg(arr.map((c) => c.v)) : null);
+  const heavy = all.filter((c) => MAP_LOAD[c.li][0] >= 60), cruise = all.filter((c) => MAP_LOAD[c.li][0] < 60 && MAP_LOAD[c.li][0] >= 20 && c.ri > 0);
+  const vHeavy = A(heavy), vCruise = A(cruise), med = A(all);
+  const notes = []; let g = "g";
+  const worse = (x) => { if (g !== "r") g = x; };
+  if (med < 40 || med > 130) { notes.push(`The MAF and the MAP disagree everywhere (MAF reads ${med.toFixed(0)}% of the airflow the MAP says the engine is pulling). Check the engine size above first; then compare MAF g/s at warm idle to spec — a MAP sensor that reads wrong would also do this.`); worse("r"); }
+  if (vHeavy != null && vHeavy < 65) { notes.push(`Under heavy load the MAF reports only ${vHeavy.toFixed(0)}% of the air the engine should pull → <b>MAF under-reading at high flow</b> (dirty or failing MAF), or a real restriction (air filter, intake, exhaust/cat). Lean trims at high load point to the MAF; normal trims point to a restriction.`); worse("r"); }
+  else if (vHeavy != null && vHeavy < 75) { notes.push(`Heavy-load reading is a little low (${vHeavy.toFixed(0)}%) → watch the MAF; clean it and re-check.`); worse("y"); }
+  if (vHeavy != null && vCruise != null && vHeavy < vCruise * 0.9) { notes.push(`The MAF reads relatively LESS air at heavy load (${vHeavy.toFixed(0)}%) than at light cruise (${vCruise.toFixed(0)}%) — on a healthy engine it's the other way round → the MAF is falling behind as airflow rises.`); worse("y"); }
+  if (!notes.length) notes.push(heavy.length ? "The MAF tracks the airflow the MAP says the engine is pulling, up through heavy load — no MAF error showing."
+    : "The MAF agrees with the MAP so far at light load. Do a few harder pulls (60%+ load, above 3,000 RPM) to check the top of the range.");
+  return { enough: true, all, med, vHeavy, vCruise, g, notes, heavyN: heavy.length };
+}
+function mafMapHtml() {
+  const head = `<h4 class="maph">📈 MAF check across the whole range (load × RPM)</h4>
+    <div class="tsteps">Runs by itself whenever live data streams with a warm engine. In every load and RPM cell it compares the MAF reading with the airflow the MAP sensor, RPM and engine size say the engine is pulling. Drive normally, plus a few hard pulls, to fill it in.</div>`;
+  if (numT.map == null) return head + `<div class="note grade-y">This car isn't sending a MAP reading, so this check can't run here — use the WOT VE test above.</div>`;
+  if (numT.maf == null) return head + `<div class="note grade-y">This car isn't sending a MAF reading.</div>`;
+  if (!engineLiters()) return head + `<div class="note grade-y">Enter the engine size above first.</div>`;
+  const cells = T.mafmap.cells || newMafCells(), r = mafAnalyze();
+  const grid = gridHtml((li, ri) => {
+    const a = cells[li][ri];
+    if (a.length < 5) return { txt: a.length ? `<span class="grade-n">${a.length}</span>` : "", g: "n", n: a.length };
+    const v = avg(a), heavyRow = MAP_LOAD[li][0] >= 60;
+    return { txt: v.toFixed(0) + "%", g: heavyRow ? (v >= 75 ? "g" : v >= 65 ? "y" : "r") : "n", n: a.length };
+  }, "Load ↓ RPM →");
+  return head + grid +
+    `<div class="note">Each cell = MAF airflow as a % of what the engine should pull there (volumetric efficiency). Light-load cells always read lower (the engine is throttled), so only the heavy-load rows (60%+) are colored: green 75%+, yellow 65–75%, red below. Turbo engines can read higher.</div>
+    ${btn("maf-reset", "Reset MAF map", 1)}${r && r.enough ? btn("maf-save", "📤 Send result to the AI", 1) : ""}
+    ${r && r.enough ? `<div class="verdict"><b class="${gradeCls(r.g)}">${gradeTxt(r.g)}</b><br>${r.notes.join("<br>")}</div>` : `<div class="note">Needs at least two cells with 5+ samples.</div>`}`;
+}
+function mafSave() {
+  const r = mafAnalyze(); if (!r || !r.enough) return;
+  reportTest("MAF range check", { grade: gradeTxt(r.g), avg_VE: Math.round(r.med), heavy_load_VE: r.vHeavy == null ? null : Math.round(r.vHeavy),
+    light_cruise_VE: r.vCruise == null ? null : Math.round(r.vCruise), cells: r.all.length, verdict: r.notes.join(" ").replace(/<[^>]+>/g, "") });
+}
+function veHtml() { return veHtmlBase() + mafMapHtml(); }
 
 // ---------- 3. Catalyst efficiency ----------
 const CAT_SECS = 45;
@@ -9257,7 +9366,7 @@ function crankVerdict(R) {
   } else if (R.rpmSpread != null) out.push(`Cranking was smooth (RPM spread ${Math.round(R.rpmSpread)}) → no gross compression difference.`);
   return { g, text: out.join("<br>") };
 }
-function crankHtml() {
+function crankHtmlBase() {
   const C = T.crank, R = C.result;
   return `<div class="tsteps">Key on, engine off, adapter connected. Tap <b>Arm</b>, then crank and let it start. Records resting voltage, lowest cranking voltage, cranking RPM and time to start. (Live data pauses during the test.)</div>
     ${C.phase === "wait" || C.phase === "crank" ? `<span class="grade-y">${C.phase === "wait" ? "Armed — crank the engine now…" : "Cranking…"}</span>` : btn("crank-arm", "Arm cranking test")}
@@ -9266,6 +9375,124 @@ function crankHtml() {
       <tr><td>${R.base ? R.base.toFixed(2) + " V" : "—"}</td><td>${R.minV ? R.minV.toFixed(2) + " V" : "—"}</td><td>${R.crankRpm ? Math.round(R.crankRpm) : "—"}</td><td>${R.started ? R.crankTime.toFixed(1) + " s" : "no start"}</td></tr></table>
       <div class="verdict"><b class="${gradeCls(v.g)}">${gradeTxt(v.g)}</b><br>${v.text}</div>`; })()) : ""}`;
 }
+
+// ---------- 🗜️ Relative compression from battery-voltage ripple while cranking (experimental) ----------
+T.rc = { phase: "idle", pts: [], result: null };
+async function rcTest() {
+  if (fresh("rpm", 3) && (num.rpm ?? 0) > 400) { T.rc = { phase: "done", pts: [], result: { error: "The engine is running. Shut it off and disable it first." } }; renderTests(); return; }
+  const cyl = cylCount();
+  if (!cyl) { T.rc = { phase: "done", pts: [], result: { error: "Enter the number of cylinders first." } }; renderTests(); return; }
+  const wasStreaming = streaming; stopStream();
+  T.rc = { phase: "wait", pts: [], result: null }; renderTests();
+  lastSpeak = 0; speak("Relative compression armed. Crank the engine for about five seconds.");
+  let crankT = null, endT = null;
+  await txn(async () => {
+    const t0 = nowS(); let base = null;
+    while (nowS() - t0 < 30) {
+      const m = (await sendCmd("ATRV", 300)).match(/(\d+\.\d+)/);
+      const t = nowS() - t0;
+      if (!m) continue;
+      const v = parseFloat(m[1]); T.rc.pts.push([t, v]);
+      if (base == null && T.rc.pts.length >= 5) base = avg(T.rc.pts.slice(0, 5).map((p) => p[1]));
+      if (base != null && crankT == null && v < base - 1.0) { crankT = t; T.rc.phase = "crank"; }
+      if (crankT != null && v > base - 0.4 && t - crankT > 1.5) { endT = t; break; }   // stopped cranking
+      if (crankT != null && t - crankT > 10) { endT = t; break; }
+      if (crankT == null && t > 25) break;
+    }
+  });
+  const last = T.rc.pts.length ? T.rc.pts[T.rc.pts.length - 1][0] : 0;
+  T.rc.result = crankT == null ? { error: "No cranking seen (the battery voltage never dipped). Arm it, then crank within 25 s." } : rcAnalyze(T.rc.pts, crankT, endT ?? last, cyl);
+  T.rc.phase = "done";
+  const R = T.rc.result;
+  if (R && !R.error) reportTest("Relative compression (battery ripple)", { cylinders: cyl, readings_per_s: R.fs && +R.fs.toFixed(1), needed_per_s: R.need && Math.ceil(R.need),
+    crank_rpm: R.crankRpm && Math.round(R.crankRpm), events_relative_pct: R.rel || null, verdict: rcVerdictText(R).replace(/<[^>]+>/g, "") }, true);
+  if (wasStreaming && connected) startStream();
+  renderTests();
+}
+function rcAnalyze(pts, t1, t2, cyl) {
+  const seg = pts.filter((p) => p[0] >= t1 + 0.5 && p[0] <= t2 - 0.15);
+  const out = { cyl, n: seg.length };
+  if (seg.length < 10) return Object.assign(out, { error: "Cranking was too short to measure — crank for 5–6 seconds." });
+  const span = seg[seg.length - 1][0] - seg[0][0];
+  if (!(span > 1)) return Object.assign(out, { error: "Cranking was too short to measure — crank for 5–6 seconds." });
+  const fs = (seg.length - 1) / span, vs = seg.map((p) => p[1]);
+  Object.assign(out, { fs, ripple: Math.max(...vs) - Math.min(...vs), minV: Math.min(...vs) });
+  const fEv = (rpm) => (rpm / 120) * cyl;   // compression strokes per second
+  out.need = 5 * fEv(200);   // ~5 readings per compression stroke at a normal cranking speed
+  if (fs < out.need) { out.tooSlow = true; return out; }
+  // even time steps, then take out the slow sag of the battery
+  const dt = 1 / fs, N = Math.floor(span / dt), u = [];
+  for (let i = 0, j = 0; i <= N; i++) {
+    const t = seg[0][0] + i * dt;
+    while (j < seg.length - 2 && seg[j + 1][0] < t) j++;
+    const a = seg[j], b = seg[j + 1], f = b[0] > a[0] ? Math.min(1, Math.max(0, (t - a[0]) / (b[0] - a[0]))) : 0;
+    u.push(a[1] + (b[1] - a[1]) * f);
+  }
+  const w = Math.max(3, Math.round(0.4 * fs));
+  const d = u.map((v, i) => { const lo = Math.max(0, i - w), hi = Math.min(u.length, i + w + 1); let s = 0; for (let k = lo; k < hi; k++) s += u[k]; return v - s / (hi - lo); });
+  // the compression rhythm: autocorrelation within believable cranking speeds (100–400 RPM)
+  const lagMin = Math.max(2, Math.floor(fs / fEv(400))), lagMax = Math.min(Math.floor(d.length / 2), Math.ceil(fs / fEv(100)));
+  const v0 = d.reduce((s, x) => s + x * x, 0) / d.length, ac = {};
+  let best = -Infinity;
+  for (let L = lagMin; L <= lagMax; L++) { let s = 0; for (let i = 0; i + L < d.length; i++) s += d[i] * d[i + L]; ac[L] = s / (d.length - L); if (ac[L] > best) best = ac[L]; }
+  let lag = null;
+  for (let L = lagMin; L <= lagMax; L++) if (ac[L] >= 0.6 * best && (ac[L - 1] == null || ac[L] >= ac[L - 1]) && (ac[L + 1] == null || ac[L] >= ac[L + 1])) { lag = L; break; }
+  if (!lag || !(v0 > 0) || best / v0 < 0.2) { out.noPattern = true; return out; }
+  out.crankRpm = (120 * fs) / (lag * cyl);
+  const argmin = (a, b) => { a = Math.max(0, a); b = Math.min(d.length - 1, b); if (a > b) return null; let m = a; for (let i = a; i <= b; i++) if (d[i] < d[m]) m = i; return m; };
+  const dips = [];
+  let pos = argmin(0, lag - 1);
+  while (pos != null) {
+    dips.push(-d[pos]);
+    const nx = argmin(pos + Math.round(lag * 0.6), pos + Math.round(lag * 1.4));
+    if (nx == null || nx <= pos || pos + Math.round(lag * 1.4) > d.length - 1) break;
+    pos = nx;
+  }
+  out.cycles = Math.floor(dips.length / cyl);
+  if (out.cycles < 3) { out.short = true; return out; }
+  const slots = Array.from({ length: cyl }, () => []);
+  dips.slice(0, out.cycles * cyl).forEach((x, k) => slots[k % cyl].push(x));
+  const means = slots.map((a) => avg(a)), top = Math.max(...means);
+  if (!(top > 0)) { out.noPattern = true; return out; }
+  out.rel = means.map((m) => Math.max(0, Math.round((m / top) * 100)));
+  const ranked = out.rel.map((r, k) => ({ k, r, drop: avg(out.rel.filter((_, j) => j !== k)) - r })).sort((a, b) => b.drop - a.drop);
+  const lo = ranked[0];
+  let lowest = 0;   // in how many engine cycles was that event the smallest one?
+  for (let c = 0; c < out.cycles; c++) { const row = slots.map((a) => a[c]); if (row.indexOf(Math.min(...row)) === lo.k) lowest++; }
+  out.weak = lo.drop >= 15 && lowest >= Math.ceil(out.cycles * 0.6) ? { k: lo.k, drop: Math.round(lo.drop), seen: lowest } : null;
+  out.uneven = !out.weak && lo.drop >= 15;   // a low pulse that doesn't repeat cycle after cycle: noise, not a cylinder
+  return out;
+}
+function rcVerdictText(R) {
+  if (R.error) return R.error;
+  if (R.tooSlow) return `Your adapter read the battery voltage about <b>${R.fs.toFixed(0)} times a second</b>. Telling the cylinders of a ${R.cyl}-cylinder engine apart at cranking speed needs about <b>${Math.ceil(R.need)}</b>, so this adapter is too slow for this test on this engine. Use the relative compression test on your Topdon or Autel, or the scope test (amp clamp on the battery cable). What it could see: the voltage rippled ${R.ripple.toFixed(2)} V while cranking (lowest ${R.minV.toFixed(1)} V).`;
+  if (R.noPattern) return `No steady compression rhythm showed in the battery voltage (read ${R.fs.toFixed(0)} times a second). Crank longer with the engine disabled. If it still shows nothing, the ripple is too small for this adapter to see — use the Topdon / Autel or the scope test.`;
+  if (R.short) return `Only ${R.cycles} full engine cycle(s) were captured — crank for 5–6 seconds.`;
+  const info = `Cranking ~${Math.round(R.crankRpm)} RPM · ${R.fs.toFixed(0)} readings a second · ${R.cycles} engine cycles.`;
+  if (R.uneven) return `The pulses were uneven, but not the same one every engine cycle — that's noise from the reading, not a clear weak cylinder. Run it again (crank a little longer); if it stays like this, use the Topdon / Autel or the scope test. ${info}`;
+  return R.weak
+    ? `<b>One cylinder is about ${R.weak.drop}% weaker</b> than the rest (it was the smallest pulse in ${R.weak.seen} of ${R.cycles} cycles). This test has no sync signal, so it can't say WHICH cylinder — confirm with a compression gauge or the scope test with the ignition sync on cylinder 1. ${info}`
+    : `All ${R.cyl} compression pulses look even (within 15%) → no weak cylinder showing. ${info}`;
+}
+function rcHtml() {
+  const C = T.rc, R = C.result;
+  let body = "";
+  if (R) {
+    const g = R.error || R.tooSlow || R.noPattern || R.short || R.uneven ? "y" : R.weak ? "r" : "g";
+    const bars = R.rel ? `<div class="rcbars">${R.rel.map((r, k) => `<div class="rcb"><span>Pulse ${k + 1}</span><i style="width:${r}%;background:${R.weak && R.weak.k === k ? "var(--r)" : "var(--g)"}"></i><b>${r}%</b></div>`).join("")}</div>` : "";
+    body = `${bars}<div class="verdict"><b class="${gradeCls(g)}">${R.error || R.tooSlow || R.noPattern || R.short || R.uneven ? "Couldn't judge" : gradeTxt(g)}</b><br>${rcVerdictText(R)}</div>`;
+  }
+  return `<h4 class="maph">🗜️ Relative compression (experimental — battery-voltage method)</h4>
+    <div class="tsteps">Each compression stroke makes the starter draw a burst of current, which dips the battery voltage; a weak cylinder makes a smaller dip.
+      <b>Disable the engine first so it cranks without starting</b> (pull the fuel pump fuse or relay, or hold the gas pedal to the floor on cars with clear-flood mode).
+      Key on, adapter connected: tap Arm, then crank for 5–6 seconds. Live data pauses during the test. Whether it works depends on how fast your adapter reads the battery
+      voltage — the app measures that and tells you.</div>
+    <div style="margin:4px 0">Cylinders: ${inp("cyl", "e.g. 8", 60)}</div>
+    ${C.phase === "wait" || C.phase === "crank" ? `<span class="grade-y">${C.phase === "wait" ? "Armed — crank now (engine disabled)…" : "Cranking — keep going 5–6 seconds…"}</span>` : btn("rc-arm", "Arm relative compression")}
+    <canvas class="tplot" id="rcPlot"></canvas>${body}`;
+}
+
+function crankHtml() { return crankHtmlBase() + rcHtml(); }
 
 // ---------- ⚙️ Transmission (gear ratio from RPM vs speed) ----------
 T.trans = { on: false, pts: [] };
@@ -9697,6 +9924,7 @@ function specPlot(id, spec, fs, n, fmax, marks) {
 function drawExtraPlots() {
   if (testTab === "vac") linePlot("vacPlot", T.vac.trace, "--b", "inHg", { lo: 0, hi: 25, refs: [[17, "rgba(0,255,102,.5)"], [21, "rgba(0,255,102,.5)"]], xLabel: "last 40 s" });
   if (testTab === "warm") linePlot("warmPlot", T.warm.pts.map((p) => [p[0], p[1]]), "--o", "°F", { refs: [[195, "rgba(0,255,102,.5)"], [230, "rgba(239,68,68,.6)"]], empty: "Tap Start with a cold engine." });
+  if (testTab === "crank" && $("rcPlot")) linePlot("rcPlot", T.rc.pts, "--p", "Volts", { xLabel: "seconds", empty: "Arm it, then crank with the engine disabled." });
   if (testTab === "crank") linePlot("crankPlot", T.crank.pts.filter((p) => p[1] != null).map((p) => [p[0], p[1]]), "--y", "Volts", { refs: [[9.6, "rgba(239,68,68,.6)"]], xLabel: "seconds", empty: "Arm the test and crank." });
   if (testTab === "trans") { linePlot("transPlot", T.trans.pts.map((p) => [p[0], p[1]]), "--p", "rpm/mph", { empty: "Drive to record." }); tccPlot(); }
   if (testTab === "nvh") { const S = T.nvh.spec, R = T.nvh.res; specPlot("nvhPlot", S && S.spec, S && S.fs, S && S.n, S ? S.fmax : 30, R && R.orders ? R.orders.map((o) => [o[1], o[0].split(" ")[0]]) : []); }
@@ -10047,13 +10275,16 @@ const EXTRA_ACTIONS = {
   "warm-start": () => { T.warm = { on: true, pts: [], t0: nowS(), result: null }; },
   "warm-stop": () => { T.warm.on = false; },
   "crank-arm": () => { crankTest(); },
+  "rc-arm": () => { rcTest(); },
+  "maf-reset": () => { T.mafmap = { cells: newMafCells(), lastT: null }; },
+  "maf-save": () => mafSave(),
   "trans-start": () => { T.trans.on = true; }, "trans-stop": () => { T.trans.on = false; }, "trans-reset": () => { T.trans.pts = []; tccReset(); },
   "nvh-acc": () => { nvhRecord("acc"); }, "nvh-mic": () => { nvhRecord("mic"); },
   "tail-rec": () => { tailRecord(); },
   "rec-csv": () => exportCsv(), "rec-before": () => saveBefore(),
   "rec-clear": () => { T.before = null; try { localStorage.removeItem(storeKey()); } catch (_) {} },
 };
-function extraTicks() { vacTick(); warmTick(); transTick(); tccTick(); }
+function extraTicks() { vacTick(); warmTick(); transTick(); tccTick(); mafTick(); }
 function extraDriveStart() {
   Object.values(misLive).forEach((L) => (L.tot = 0)); misEvents = [];
   T.trans.pts = []; tccReset();
