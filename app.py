@@ -25,7 +25,7 @@ import zxingcpp
 
 st.set_page_config(page_title="Test Don't Guess", page_icon="⚡", layout="wide")
 
-APP_VERSION = "2026-12-06"
+APP_VERSION = "2026-12-07"
 WHATS_NEW = [
     "Email or text the report to the customer (needs the email/text setup in Secrets)",
     "Job photos: attach pictures to the job; they go on the customer report",
@@ -198,6 +198,12 @@ WHATS_NEW = [
     "engine is pulling in every load × RPM cell, by itself while you drive, with a verdict you can send to the AI",
     "NEW: 🗜️ Relative compression (experimental) on the 🔑 Cranking tab — reads the battery-voltage ripple while you crank with the engine "
     "disabled. The app measures how fast your adapter can read the battery and tells you plainly if it's too slow for that engine",
+    "FIXED: the Scanner & live data panel on 🚗 Vehicle Scan was crashing (NameError) since the 2026-12-05 update, so the Bluetooth "
+    "scanner could not be used — it's back",
+    "FIXED: every date and time you see (chats, jobs, the scan log, the repair order and customer report, the problem log) is now on "
+    "the shop's clock. They were on the server's clock (UTC), hours off — a report written in the evening carried tomorrow's date",
+    "FIXED: the automatic test-drive review runs once. If a tap or a scanner message cut it off, it used to start over from "
+    "scratch every time, paying the whole AI team again each try",
 ]
 
 st.markdown(
@@ -429,8 +435,36 @@ def _session_get(key: str, default=""):
     return default
 
 
+def shop_tz():
+  """The shop's time zone: the phone/computer's own (Streamlit tells us), else TIMEZONE in Secrets, else US Eastern.
+  Remembered for the session so background jobs (which have no browser to ask) use the same clock."""
+  tz = _session_get("_shop_tz", "")
+  if not tz:
+    try:
+      tz = getattr(st.context, "timezone", None) or ""
+    except Exception:
+      tz = ""
+    tz = tz or secret("TIMEZONE") or "America/New_York"
+    try:
+      st.session_state["_shop_tz"] = tz
+    except Exception:
+      pass
+  try:
+    from zoneinfo import ZoneInfo
+    return ZoneInfo(tz)
+  except Exception:
+    return None
+
+
+def snow() -> datetime:
+  """Now, on the shop's clock, for every date and time a person reads (chat times, job dates, the repair order, the log).
+  The server runs on UTC, which is hours off. Record IDs keep using the server clock so they still sort in order."""
+  tz = shop_tz()
+  return datetime.now(tz).replace(tzinfo=None) if tz else datetime.now()
+
+
 def log_problem(kind: str, where: str, message: str, details: str = "", extra: dict | None = None):
-  entry = {"time": datetime.now().strftime("%Y-%m-%d %I:%M:%S %p"), "version": APP_VERSION, "kind": kind, "where": where,
+  entry = {"time": snow().strftime("%Y-%m-%d %I:%M:%S %p"), "version": APP_VERSION, "kind": kind, "where": where,
            "message": str(message)[:500], "details": str(details)[-4000:], "vehicle": _session_get("vehicle_info", ""),
            **(extra or {})}
   try:
@@ -623,7 +657,7 @@ def _store_error(msg: str):
     pass   # a background thread has no page to show it on; it still goes in the problem file below
   try:
     with open(PROBLEM_LOG, "a", encoding="utf-8") as f:
-      f.write(json.dumps({"time": datetime.now().strftime("%Y-%m-%d %I:%M:%S %p"), "version": APP_VERSION,
+      f.write(json.dumps({"time": snow().strftime("%Y-%m-%d %I:%M:%S %p"), "version": APP_VERSION,
                           "kind": "storage", "where": "Permanent storage", "message": msg[:500]}) + "\n")
   except OSError:
     pass
@@ -2230,7 +2264,7 @@ def save_learned(ev: dict):
   merged = [g for g in (old.get("sigs") or []) if key(g) not in keys and not str(g.get("req", "")).startswith("01")] + new
   rec = {"vehicle": ss.vehicle_info, "vin": ss.active_vin, "sigs": merged[:6000], "lid": str(ev.get("id") or ""),
          "requests": len({key(g) for g in merged}), "readings": len(merged), "tech": ss.get("tech_user") or "",
-         "at": datetime.now().strftime("%Y-%m-%d %I:%M %p"),
+         "at": snow().strftime("%Y-%m-%d %I:%M %p"),
          # ver = the whole search finished on this kind of car (so it isn't run again on the next connect)
          "ver": int(ev.get("ver") or 0) if ev.get("complete") else int(old.get("ver") or 0),
          "checked": int(ev.get("checked") or 0)}
@@ -2297,7 +2331,7 @@ def send_sms(to: str, body: str) -> str:
 def record_sent(how: str, to: str, what: str):
   store_put("sent", datetime.now().strftime("%Y%m%d%H%M%S%f"),
             {"how": how, "to": to, "what": what, "job": ss.get("job_id"), "vehicle": ss.vehicle_info,
-             "tech": ss.get("tech_user") or "", "at": datetime.now().strftime("%Y-%m-%d %I:%M %p")}, local_copy=False)
+             "tech": ss.get("tech_user") or "", "at": snow().strftime("%Y-%m-%d %I:%M %p")}, local_copy=False)
 
 
 # --- JOB PHOTOS & WAVEFORM LIBRARY ---
@@ -3291,12 +3325,12 @@ def autosave_job(force: bool = False):
     return
   if not ss.get("job_id"):
     ss.job_id = "J" + datetime.now().strftime("%Y%m%d-%H%M%S") + "-" + os.urandom(2).hex()
-    ss.job_created = datetime.now().strftime("%Y-%m-%d %I:%M %p")
+    ss.job_created = snow().strftime("%Y-%m-%d %I:%M %p")
     ss.job_status = "open"
     st.query_params["job"] = ss.job_id
   snap.update(id=ss.job_id, status=ss.get("job_status") or "open", created=ss.get("job_created") or "",
               tech=ss.get("tech_user") or "",
-              updated=datetime.now().strftime("%Y-%m-%d %I:%M %p"), codes=job_codes(snap))
+              updated=snow().strftime("%Y-%m-%d %I:%M %p"), codes=job_codes(snap))
   store_put("job", ss.job_id, snap)
   ss._job_hash = h
 
@@ -3614,7 +3648,7 @@ def add_diagram_requests(circuits: list, source: str):
   reqs = list(ss.get("diag_requests") or [])
   for c in circuits or []:
     if c and not any(_circ_match(c, r.get("circuit")) for r in reqs):
-      reqs.append({"circuit": str(c)[:160], "from": source, "at": datetime.now().strftime("%I:%M %p")})
+      reqs.append({"circuit": str(c)[:160], "from": source, "at": snow().strftime("%I:%M %p")})
   ss.diag_requests = reqs[-12:]
 
 
@@ -3683,7 +3717,7 @@ def process_diagram(img_bytes: bytes, circuit: str, step_ids: list):
   autosave_job(force=True)
   rid = f"{ss.get('job_id') or 'nojob'}-{datetime.now().strftime('%Y%m%d%H%M%S%f')}"
   rec = {"job": ss.get("job_id") or "", "vin": ss.get("active_vin") or "", "vehicle": ss.vehicle_info or "", "circuit": circuit,
-         "b64": b64, "read": obj, "steps": match, "who": who, "at": datetime.now().strftime("%Y-%m-%d %I:%M %p")}
+         "b64": b64, "read": obj, "steps": match, "who": who, "at": snow().strftime("%Y-%m-%d %I:%M %p")}
   store_put("diagram", rid, rec)
   if not ss.get("job_id"):
     ss.diagrams_nojob = (ss.get("diagrams_nojob") or []) + [dict(rec, _id=rid)]
@@ -3768,7 +3802,7 @@ def save_fix():
   autosave_job(force=True)
   if not ss.get("job_id"):
     return False
-  rec = {"date": datetime.now().strftime("%Y-%m-%d"), "job": ss.job_id, "vin": ss.active_vin, "vehicle": ss.vehicle_info,
+  rec = {"date": snow().strftime("%Y-%m-%d"), "job": ss.job_id, "vin": ss.active_vin, "vehicle": ss.vehicle_info,
          "make": str(vd.get("Make", "")).upper(), "model": str(vd.get("Model", "")).upper(), "year": str(vd.get("Model Year", "")),
          "engine": str(vd.get("Displacement (L)") or vd.get("Engine") or ""), "codes": current_codes(),
          "odometer": ss.odometer.strip(), "tech": ss.get("tech_user") or "",
@@ -3779,7 +3813,7 @@ def save_fix():
 
 # --- LOG ---
 def append_to_log(vin: str, vehicle: str, dtc: str, customer: str = "", phone: str = ""):
-  row = dict(zip(LOG_COLUMNS, [datetime.now().strftime("%Y-%m-%d %I:%M %p"), customer or "N/A", phone or "N/A",
+  row = dict(zip(LOG_COLUMNS, [snow().strftime("%Y-%m-%d %I:%M %p"), customer or "N/A", phone or "N/A",
                                vin or "N/A", vehicle or "Unknown Vehicle", dtc or "N/A", ss.get("tech_user") or ""]))
   store_put("log", datetime.now().strftime("%Y%m%d%H%M%S%f"), row)
 
@@ -4453,12 +4487,7 @@ with tab_more:
 # --- 💬 CHAT (the front screen) + 🚗 cars in the shop (under ☰ More) ---
 # ========================================================
 def _local_now() -> datetime:
-  try:
-    from zoneinfo import ZoneInfo
-    tz = getattr(st.context, "timezone", None) or secret("TIMEZONE") or "America/New_York"
-    return datetime.now(ZoneInfo(tz))
-  except Exception:
-    return datetime.now()
+  return snow()
 
 
 def home_cars():
@@ -4579,7 +4608,7 @@ def repair_links() -> list[dict]:
     ss._links_seeded = True
     if store_get("setting", "links_seeded"):   # filled in once already; you removed them, so they stay removed
       return []
-    store_put("setting", "links_seeded", {"at": datetime.now().strftime("%Y-%m-%d")})
+    store_put("setting", "links_seeded", {"at": snow().strftime("%Y-%m-%d")})
     for i, (n, u) in enumerate(DEFAULT_LINKS):
       store_put("link", f"L{i:02d}", {"name": n, "url": u, "order": i})
     rows = [dict(r.get("data") or {}, _id=r["id"]) for r in store_list("link", 100)] or \
@@ -4732,7 +4761,7 @@ with _veh_box, guard("Vehicle Scan — VIN search"):
       st.rerun()
 
   with st.expander("🚗 No VIN? Enter the vehicle by hand", expanded=False):
-    this_year = datetime.now().year
+    this_year = snow().year
     _mk = f"_{ss.get('job_n', 0)}"   # fresh boxes for each new car; model box resets when year/make change
     m1, m2, m3 = st.columns(3)
     man_year = m1.selectbox("Year", [str(y) for y in range(this_year + 1, 1980, -1)], index=None, placeholder="Year",
@@ -11208,6 +11237,10 @@ def pick_tests(answer: str, ran: list) -> list:
     return []
 
 
+def _car_norm(s_) -> str:
+  return re.sub(r"[^a-z0-9]+", " ", str(s_ or "").lower()).strip()
+
+
 def _rec_metas() -> list[dict]:
   """Saved scanner recordings (small info only): this car's first, known-good ones before the rest, newest first within each."""
   try:
@@ -11263,7 +11296,7 @@ def handle_ble_event(ev: dict):
         series[str(k)[:80]] = {"label": str(v.get("label") or k)[:80], "unit": str(v.get("unit") or "")[:12], "pts": pts}
     if series:
       rid = datetime.now().strftime("%Y%m%d%H%M%S")
-      meta = {"id": rid, "name": str(rec.get("name") or "Recording")[:80], "at": datetime.now().strftime("%Y-%m-%d %I:%M %p"),
+      meta = {"id": rid, "name": str(rec.get("name") or "Recording")[:80], "at": snow().strftime("%Y-%m-%d %I:%M %p"),
               "dur": int(rec.get("dur") or 0), "good": bool(rec.get("good")), "vin": ss.get("active_vin") or "",
               "vehicle": ss.get("vehicle_info") or "", "n": len(series), "tech": ss.get("tech_user") or ""}
       ok = store_put("livedata", rid, dict(meta, series=series))
@@ -11519,10 +11552,6 @@ _EXTRA_MAKES = {"bmw", "mercedes", "benz", "volkswagen", "vw", "audi", "volvo", 
 
 _GENERIC_CAR_WORDS = {"series", "sport", "base", "limited", "hybrid", "truck", "van", "wagon", "sedan", "coupe", "cab", "crew",
                       "extended", "regular", "classic", "touring", "premium", "luxury", "turbo", "diesel", "electric", "pickup"}
-
-
-def _car_norm(s_) -> str:
-  return re.sub(r"[^a-z0-9]+", " ", str(s_ or "").lower()).strip()
 
 
 def _model_keys(vehicle: str) -> set:
@@ -11924,7 +11953,7 @@ def ask_chat(question: str, imgs: list, team: bool, where: str, videos: list | N
       "camera). Read it carefully — it is their professional scan tool's data." if eye else "")
   n_notes = len(knowledge_for_job(30, question)) if knowledge_entries() else 0
   vehicle, codes, symptoms = ss.vehicle_info or "", ", ".join(current_codes()), (ss.symptoms or "").strip()
-  meta = {"id": rid, "conv": ss.chat_conv, "q": question, "at": datetime.now().strftime("%Y-%m-%d %I:%M %p"),
+  meta = {"id": rid, "conv": ss.chat_conv, "q": question, "at": snow().strftime("%Y-%m-%d %I:%M %p"),
           "vin": ss.active_vin or "", "vehicle": vehicle, "codes": current_codes(), "job": ss.get("job_id") or "",
           "tech": ss.get("tech_user") or "", "photos_n": len(imgs), "videos_n": len(videos) or len(reuse), "where": where,
           "team": bool(team), "fix": is_correction(question)}
@@ -12096,7 +12125,7 @@ def chat_pin_form(where: str):
   if save and str(rule or "").strip():
     store_put("know", datetime.now().strftime("%Y%m%d%H%M%S%f"),
               {"topic": str(topic or "General").strip(), "type": kind or "Rule of thumb", "applies_to": str(applies or "All").strip(),
-               "rule": str(rule).strip(), "source": f"Chat answer, {datetime.now():%Y-%m-%d}", "added": datetime.now().strftime("%Y-%m-%d"),
+               "rule": str(rule).strip(), "source": f"Chat answer, {snow():%Y-%m-%d}", "added": snow().strftime("%Y-%m-%d"),
                "tech": ss.get("tech_user") or ""})
     ss.chat_pin = None
     queue_update(toast="📌 Saved to Knowledge")
@@ -12423,7 +12452,7 @@ def _voice_save(ev: dict):
   who = f"🎙️ Talk mode · ChatGPT voice ({str(ev.get('model') or voice_model())})"
   hist = [m for m in (ss.chat_history or []) if not str(m.get("chat_id") or "").startswith(sid + "v")]
   saved = ss.setdefault("_voice_saved", {})
-  at = datetime.now().strftime("%Y-%m-%d %I:%M %p")
+  at = snow().strftime("%Y-%m-%d %I:%M %p")
   for n, (q, a) in enumerate(pairs):
     rid = f"{sid}v{n:03d}"
     hist.append({"role": "user", "content": q, "chat_id": rid, "who": ""})
@@ -12442,7 +12471,7 @@ def _voice_record_usage(ev: dict):
   if secs < 5:
     return
   sid = re.sub(r"\D", "", str(ev.get("sid") or "")) or datetime.now().strftime("%Y%m%d%H%M%S")
-  store_put("voice", sid, {"sid": sid, "at": datetime.now().strftime("%Y-%m-%d %I:%M %p"), "month": datetime.now().strftime("%Y-%m"),
+  store_put("voice", sid, {"sid": sid, "at": snow().strftime("%Y-%m-%d %I:%M %p"), "month": snow().strftime("%Y-%m"),
                            "secs": round(secs), "cost": round(float(ev.get("cost") or 0), 4), "model": ev.get("model") or voice_model(),
                            "turns": len(_voice_pairs(ev.get("turns") or [])), "reason": ev.get("reason") or "", "usage": ev.get("usage") or {},
                            "tech": ss.get("tech_user") or ""})
@@ -12450,7 +12479,7 @@ def _voice_record_usage(ev: dict):
 
 def _voice_month_text() -> str:
   try:
-    rows = [r.get("data") or {} for r in store_list("voice", 500, {"month": datetime.now().strftime("%Y-%m")})]
+    rows = [r.get("data") or {} for r in store_list("voice", 500, {"month": snow().strftime("%Y-%m")})]
   except Exception:
     return ""
   if not rows:
@@ -12907,7 +12936,7 @@ def scope_data_section():
       lab = st.text_input("Save this capture as:", placeholder="e.g. Known-good secondary, 2014 Traverse 3.6 hot idle")
       if st.form_submit_button("💾 Save to library") and lab.strip():
         store_put("csvwave", datetime.now().strftime("%Y%m%d%H%M%S"), {
-            "label": lab.strip(), "vehicle": ss.vehicle_info, "date": datetime.now().strftime("%Y-%m-%d"), "tech": ss.get("tech_user") or "",
+            "label": lab.strip(), "vehicle": ss.vehicle_info, "date": snow().strftime("%Y-%m-%d"), "tech": ss.get("tech_user") or "",
             "setup": {k: v for k, v in setup.items() if k != "chans"} | {"chans": [{k: v for k, v in c.items() if k != "_y"} for c in setup["chans"]]},
             "results": [{"type": r["type"], "measurements": r["measurements"], "notes": r["notes"]} for r in results],
             "trace": [dict(zip(("t", "y"), (list(np.round(a_ * 1000, 3)), [None if not np.isfinite(v) else round(float(v), 4) for v in b_])))
@@ -12961,7 +12990,7 @@ def scope_data_section():
                                               (ss.symptoms or "").strip(), False, status)
       status.update(label="Done", state="complete")
     ss.wave_result = {"text": text, "team": team_names(draft, ds_draft, "", more), "file": wf.name,
-                      "at": datetime.now().strftime("%Y-%m-%d %I:%M %p")}
+                      "at": snow().strftime("%Y-%m-%d %I:%M %p")}
   if ss.get("wave_result"):
     with st.expander(f"🔬 Scope data analysis · {ss.wave_result.get('team', '')}", expanded=True):
       st.markdown(ss.wave_result["text"])
@@ -13190,7 +13219,7 @@ with tab_scope, guard("Scope & Tests"):
           if st.form_submit_button("💾 Save waveform") and _wave_label.strip():
             store_put("wave", datetime.now().strftime("%Y%m%d%H%M%S"),
                       {"label": _wave_label.strip(), "vehicle": ss.vehicle_info, "tech": ss.get("tech_user") or "",
-                       "date": datetime.now().strftime("%Y-%m-%d"), "b64": shrink_to_b64(active_img.getvalue(), 1000, 75)})
+                       "date": snow().strftime("%Y-%m-%d"), "b64": shrink_to_b64(active_img.getvalue(), 1000, 75)})
             st.toast("Waveform saved to the library")
 
       _waves = store_list("wave", 80)
@@ -13408,7 +13437,7 @@ h2{{font-size:15px;border-bottom:2px solid #222;padding-bottom:3px;margin-top:20
 td{{border:1px solid #ccc;padding:5px 7px}}.muted{{color:#666;font-size:12px}}@media print{{button{{display:none}}}}</style></head><body>
 <button onclick="window.print()" style="float:right;padding:8px 14px">Print / Save as PDF</button>
 <h1>🔋 {e(shop)} — Battery & Charging Test</h1>
-<div class="muted">{e(datetime.now().strftime("%B %d, %Y %I:%M %p"))}{(" · Technician: " + e(ss.get("tech_user") or "")) if ss.get("tech_user") else ""}</div>
+<div class="muted">{e(snow().strftime("%B %d, %Y %I:%M %p"))}{(" · Technician: " + e(ss.get("tech_user") or "")) if ss.get("tech_user") else ""}</div>
 <h2>Vehicle</h2><table><tr><td>Customer</td><td>{e(ss.customer_name or '')}</td></tr><tr><td>Vehicle</td><td>{e(ss.vehicle_info or '')}</td></tr>
 <tr><td>VIN</td><td>{e(ss.active_vin or '')}</td></tr><tr><td>Odometer</td><td>{e(ss.odometer or '')}</td></tr></table>
 {body}
@@ -13475,7 +13504,7 @@ td,th{{border:1px solid #ccc;padding:5px 7px;text-align:left;vertical-align:top}
 pre{{white-space:pre-wrap;font-family:inherit;font-size:13px;background:#fafafa;border:1px solid #ddd;padding:10px}}
 @media print{{button{{display:none}}}}</style></head><body>
 <button onclick="window.print()" style="float:right;padding:8px 14px">Print / Save as PDF</button>
-<h1>{e(shop)} — Repair Order</h1><div class="muted">Diagnostic report · {e(datetime.now().strftime("%B %d, %Y %I:%M %p"))}{(" · Job " + e(str(ss.get("job_id")))) if ss.get("job_id") else ""}</div>
+<h1>{e(shop)} — Repair Order</h1><div class="muted">Diagnostic report · {e(snow().strftime("%B %d, %Y %I:%M %p"))}{(" · Job " + e(str(ss.get("job_id")))) if ss.get("job_id") else ""}</div>
 <h2>Customer & vehicle</h2><table>
 <tr><th>Customer</th><td>{e(ss.customer_name or '')}</td><th>Phone</th><td>{e(ss.customer_phone or '')}</td></tr>
 <tr><th>Vehicle</th><td>{e(ss.vehicle_info or '')}</td><th>VIN</th><td>{e(ss.active_vin or 'not provided')}</td></tr>
@@ -13518,7 +13547,7 @@ with tab_ro, guard("Repair order"):
             else:
               store_put("jobphoto", f"{ss.job_id}-{datetime.now().strftime('%H%M%S%f')}c",
                         {"job": ss.job_id, "b64": shrink_to_b64(_shot.getvalue()), "name": "camera",
-                         "at": datetime.now().strftime("%Y-%m-%d %I:%M %p")})
+                         "at": snow().strftime("%Y-%m-%d %I:%M %p")})
               ss.photo_n = ss.get("photo_n", 0) + 1   # empty the camera for the next one
               queue_update(toast="Photo attached to the job")
         if _new_photos and st.button(f"💾 Attach {len(_new_photos)} photo(s) to the job"):
@@ -13531,7 +13560,7 @@ with tab_ro, guard("Repair order"):
               try:
                 store_put("jobphoto", f"{ss.job_id}-{datetime.now().strftime('%H%M%S%f')}{_i}",
                           {"job": ss.job_id, "b64": shrink_to_b64(_f.getvalue()), "name": getattr(_f, "name", ""),
-                           "at": datetime.now().strftime("%Y-%m-%d %I:%M %p")})
+                           "at": snow().strftime("%Y-%m-%d %I:%M %p")})
               except Exception as _e:
                 st.warning(f"Couldn't save {getattr(_f, 'name', 'a photo')}: {_e}")
             ss.photo_n = ss.get("photo_n", 0) + 1   # empty the picker
@@ -13613,14 +13642,14 @@ with tab_ro, guard("Repair order"):
       _sc1, _sc2, _sc3, _sc4 = st.columns(4)
       with _sc1:
         st.download_button("🧾 Download repair order", data=_report_html.encode("utf-8"), mime="text/html",
-                           file_name=f"RO_{_rep_name}_{datetime.now():%Y%m%d}.html", use_container_width=True)
+                           file_name=f"RO_{_rep_name}_{snow():%Y%m%d}.html", use_container_width=True)
       with _sc2:
         if st.button("📧 Email it to the customer", use_container_width=True,
                      disabled=not (email_ready() and (ss.customer_email or "").strip())):
           with st.spinner("Sending the email..."):
             _err = send_report_email(ss.customer_email.strip(), f"Diagnostic report — {ss.vehicle_info or 'your vehicle'}",
                                      (ss.customer_summary or "").strip() or "Your diagnostic report is attached.",
-                                     _report_html, f"report_{_rep_name}_{datetime.now():%Y%m%d}.html")
+                                     _report_html, f"report_{_rep_name}_{snow():%Y%m%d}.html")
           if _err:
             st.error(f"Couldn't send it: {_err}")
           else:
@@ -13640,7 +13669,7 @@ with tab_ro, guard("Repair order"):
       with _sc4:
         if _bat:
           st.download_button("🔋 Battery/charging slip", data=_bat.encode("utf-8"), mime="text/html",
-                             file_name=f"battery_{_rep_name}_{datetime.now():%Y%m%d}.html", use_container_width=True)
+                             file_name=f"battery_{_rep_name}_{snow():%Y%m%d}.html", use_container_width=True)
         else:
           st.caption("🔋 Run the Charging or Cranking guided test to get a battery slip here.")
       if not email_ready():
@@ -13722,22 +13751,24 @@ def review_drive(rec: dict, status_label: str = "Reviewing the drive...") -> str
     status.update(label="Done", state="complete")
   ss.setdefault("drive_reviews", {})[rec["id"]] = ans + f"\n\n_{team_names(draft, ds_draft, research, more)}_"
   if not str(ans).startswith("⚠️"):
-    store_put("drivereview", rec["id"], {"text": ss.drive_reviews[rec["id"]], "at": datetime.now().strftime("%Y-%m-%d %I:%M %p")})
+    store_put("drivereview", rec["id"], {"text": ss.drive_reviews[rec["id"]], "at": snow().strftime("%Y-%m-%d %I:%M %p")})
   notify("🚗 Test drive review ready", f"{rec.get('vehicle') or ss.vehicle_info or 'Test drive'} — {first_line(ans)}", "car", 3,
          app_link(ss.get("job_id")))
   return ans
 
 
-# A drive that just finished gets reviewed by the whole team automatically (retried on the next run if it gets interrupted)
+# A drive that just finished gets reviewed by the whole team automatically — ONCE. If the review is cut off (a tap, or a
+# message from the scanner, reruns the page) it does not start over by itself: each restart would bill the whole AI team
+# again. The 🧠 button on 🔬 Scope & Tests → 🚗 Test drive review runs it again.
 if ss.get("drive_review_pending"):
   with guard("Automatic test drive review"):
-    _rec = load_drives().get(ss.drive_review_pending)
-    if _rec and _rec["id"] not in (ss.get("drive_reviews") or {}):
-      review_drive(_rec, "🤖 AI team is reviewing the test drive you just finished...")
-      ss.ble_ai = {"id": "review-" + _rec["id"], "text": ss.drive_reviews[_rec["id"]], "label": "[AI team test drive review]"}
-      ss.drive_review_pending = None
-      st.rerun()
+    _rid = ss.drive_review_pending
     ss.drive_review_pending = None
+    _rec = load_drives().get(_rid)
+    if _rec and _rid not in (ss.get("drive_reviews") or {}):
+      review_drive(_rec, "🤖 AI team is reviewing the test drive you just finished...")
+      ss.ble_ai = {"id": "review-" + _rid, "text": ss.drive_reviews[_rid], "label": "[AI team test drive review]"}
+      st.rerun()
 
 
 with tab5, guard("Log tab"):
@@ -13765,7 +13796,7 @@ with tab5, guard("Log tab"):
   # ---------- 📅 Callbacks due ----------
   st.write("---")
   st.subheader("📅 Callbacks due")
-  _today = datetime.now()
+  _today = snow()
   def _jdate_of(d, order):
     for k in order:
       try:
@@ -13909,7 +13940,7 @@ with tab5, guard("Log tab"):
   recent = problems[:12]
   report = "\n".join([
       "TEST DON'T GUESS — PROBLEM REPORT",
-      f"App version: {APP_VERSION} · {datetime.now():%Y-%m-%d %I:%M %p}",
+      f"App version: {APP_VERSION} · {snow():%Y-%m-%d %I:%M %p}",
       f"Vehicle: {ss.vehicle_info or 'none'} · VIN {ss.active_vin or 'none'} · OEM profile {make_profile()}",
       f"Codes in Diagnostics: {ss.active_dtc or 'none'}",
       f"What happened: {what.strip() or '(not described)'}",
@@ -13926,7 +13957,7 @@ with tab5, guard("Log tab"):
   c1, c2 = st.columns(2)
   with c1:
     st.download_button("⬇️ Download full problem log", data="\n".join(json.dumps(p) for p in problems[::-1]) or "empty",
-                       file_name=f"problem_log_{datetime.now():%Y%m%d_%H%M}.txt", mime="text/plain")
+                       file_name=f"problem_log_{snow():%Y%m%d_%H%M}.txt", mime="text/plain")
   with c2:
     if problems and st.button("🧹 Clear problem log"):
       try:
@@ -13943,7 +13974,7 @@ with tab5, guard("Log tab"):
              "Keep a copy somewhere safe now and then.")
   if st.button("📦 Prepare backup file"):
     with st.spinner("Gathering everything..."):
-      _bk = {"app_version": APP_VERSION, "made": datetime.now().isoformat(),
+      _bk = {"app_version": APP_VERSION, "made": snow().isoformat(),
              **{k: store_list_all(k) for k in ("job", "fix", "log", "drive", "drivereview", "jobphoto", "diagram", "wave", "csvwave", "know",
                                                "chat", "sent", "problem", "oemmap", "link", "voice", "livemeta", "livedata")}}
       ss._backup = json.dumps(_bk)
@@ -13951,7 +13982,7 @@ with tab5, guard("Log tab"):
     st.toast("Backup ready — tap Download")
   if ss.get("_backup"):
     st.download_button("⬇️ Download backup", data=ss._backup, mime="application/json",
-                       file_name=f"tdg_backup_{datetime.now():%Y%m%d}.json")
+                       file_name=f"tdg_backup_{snow():%Y%m%d}.json")
     st.caption(f"Backup size: {len(ss._backup) / 1e6:.1f} MB · " + ss.get("_backup_counts", ""))
 
 # ========================================================
@@ -14138,7 +14169,7 @@ with tab6, guard("Knowledge tab"):
           _new_rows.append((datetime.now().strftime("%Y%m%d%H%M%S") + f"{i_:03d}",
                     {"topic": str(row.get("Topic") or "General").strip(), "type": row.get("Type") or "Rule of thumb",
                      "applies_to": str(row.get("Applies to") or "All").strip(), "rule": str(row.get("Note")).strip(),
-                     "source": ss.get("know_pending_src") or "", "added": datetime.now().strftime("%Y-%m-%d"),
+                     "source": ss.get("know_pending_src") or "", "added": snow().strftime("%Y-%m-%d"),
                      "tech": ss.get("tech_user") or ""}))
           n_saved += 1
         store_put_many("know", _new_rows)   # one request for all of them (not one per note)
@@ -14165,7 +14196,7 @@ with tab6, guard("Knowledge tab"):
         else:
           store_put("know", datetime.now().strftime("%Y%m%d%H%M%S%f"),
                     {"topic": m_topic.strip() or "General", "type": m_type, "applies_to": m_app.strip() or "All",
-                     "rule": m_rule.strip(), "source": m_src.strip(), "added": datetime.now().strftime("%Y-%m-%d"),
+                     "rule": m_rule.strip(), "source": m_src.strip(), "added": snow().strftime("%Y-%m-%d"),
                      "tech": ss.get("tech_user") or ""})
           queue_update(toast="Note saved")
 
@@ -14208,7 +14239,7 @@ with tab6, guard("Knowledge tab"):
     kx1, kx2 = st.columns(2)
     with kx1:
       st.download_button("⬇️ Export notes", data=json.dumps([{k: v for k, v in e.items() if k != "_id"} for e in entries], indent=1),
-                         file_name=f"shop_knowledge_{datetime.now():%Y%m%d}.json", mime="application/json")
+                         file_name=f"shop_knowledge_{snow():%Y%m%d}.json", mime="application/json")
   with st.expander("⬆️ Import notes from a file"):
     up = st.file_uploader("Notes file (.json from Export)", type=["json"], key=f"know_imp_{ss.get('know_n', 0)}")
     if up and st.button("Import"):
