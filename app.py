@@ -25,7 +25,7 @@ import zxingcpp
 
 st.set_page_config(page_title="Test Don't Guess", page_icon="⚡", layout="wide")
 
-APP_VERSION = "2026-12-08"
+APP_VERSION = "2026-12-09"
 WHATS_NEW = [
     "Email or text the report to the customer (needs the email/text setup in Secrets)",
     "Job photos: attach pictures to the job; they go on the customer report",
@@ -212,6 +212,8 @@ WHATS_NEW = [
     "phone it stacks top to bottom",
     "NEW: Mode $06 now marks tests that still pass but are within 10% of their limit in yellow (CLOSE), and lists every test with "
     "its value and limits — failed ones first",
+    "FIXED: 🖥️ Pro view now really fills the screen side to side on a computer (it was stuck at the normal page width with empty "
+    "space left and right), and it's laid out for computer and tablet screens",
 ]
 
 st.markdown(
@@ -5001,7 +5003,7 @@ canvas.tplot { background: rgba(15,22,36,.85); border: 1px solid var(--line); bo
 /* ===== 🖥️ Pro view ===== */
 #proBtn { margin-left:10px; padding:4px 10px; font-size:.74rem; vertical-align:middle; text-transform:none; letter-spacing:0; }
 #proBtn.on { border-color: var(--b) !important; color: var(--b) !important; }
-#pro { display:grid; grid-template-columns: 250px minmax(0,1fr) minmax(0,360px); grid-template-areas: "bar bar bar" "ch lights lights" "ch gauges map" "ch strips strips";
+#pro { display:grid; grid-template-columns: 260px minmax(0,1.6fr) minmax(340px,1fr); grid-template-areas: "bar bar bar" "ch lights lights" "ch gauges map" "ch strips strips";
   gap:10px; margin:6px 0 14px; align-items:start; }
 #pro[hidden] { display:none; }
 .pbarrow { grid-area:bar; display:flex; gap:6px; flex-wrap:wrap; align-items:center; font-size:.8rem; color:var(--muted); }
@@ -5034,10 +5036,8 @@ canvas.pbarc { width:56px; height:170px; flex:none; display:block; }
 .pmt { font-size:.8rem; font-weight:700; margin:2px 0; color:var(--w); }
 .pstrips { grid-area:strips; display:flex; flex-direction:column; gap:4px; min-width:0; }
 canvas.pstrip { width:100%; height:96px; display:block; background:linear-gradient(180deg,#0B1530 0%,#050912 100%); border:1px solid var(--line); border-radius:8px; touch-action:pan-y; }
-@media (max-width: 900px) {
-  #pro { grid-template-columns: minmax(0,1fr); grid-template-areas: "bar" "lights" "gauges" "strips" "map" "ch"; }
-  .pchl { max-height:360px; }
-  .pdials { grid-template-columns: 1fr 1fr; } .pdials .big { order:1; } .pdials .sm { order:2; grid-template-columns: 1fr 1fr; }
+@media (max-width: 1100px) {   /* tablet: readings list on the left, everything else stacked on the right */
+  #pro { grid-template-columns: 220px minmax(0,1fr); grid-template-areas: "bar bar" "ch lights" "ch gauges" "ch map" "ch strips"; }
 }
 </style>
 </head>
@@ -10509,7 +10509,8 @@ PRO.trim = proNewTrim();
 function proWide(on) {   // a computer screen gets the whole width of the page while Pro view is on
   try {
     const d = window.parent.document; let s = d.getElementById("tdgProWide");
-    if (on && !s) { s = d.createElement("style"); s.id = "tdgProWide"; s.textContent = ".block-container { max-width: 1680px !important; }"; d.head.appendChild(s); }
+    if (on && !s) { s = d.createElement("style"); s.id = "tdgProWide"; s.textContent = "html body .block-container, html body [data-testid='stMainBlockContainer'] { max-width: none !important; " +
+      "padding-left: 16px !important; padding-right: 16px !important; }"; d.head.appendChild(s); }
     if (!on && s) s.remove();
   } catch (_) {}
 }
