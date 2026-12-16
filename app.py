@@ -25,7 +25,7 @@ import zxingcpp
 
 st.set_page_config(page_title="Test Don't Guess", page_icon="⚡", layout="wide")
 
-APP_VERSION = "2026-12-07"
+APP_VERSION = "2026-12-08"
 WHATS_NEW = [
     "Email or text the report to the customer (needs the email/text setup in Secrets)",
     "Job photos: attach pictures to the job; they go on the customer report",
@@ -204,6 +204,14 @@ WHATS_NEW = [
     "the shop's clock. They were on the server's clock (UTC), hours off — a report written in the evening carried tomorrow's date",
     "FIXED: the automatic test-drive review runs once. If a tap or a scanner message cut it off, it used to start over from "
     "scratch every time, paying the whole AI team again each try",
+    "NEW: 🖥️ Pro view on the scanner screen (tap it next to LIVE DATA) — laid out like a PC tuning program: every reading in a list on "
+    "the left (tap one to graph it), round gauges for RPM, speed, MAF, MAP, coolant and intake air, bar gauges for spark, throttle, "
+    "load, O2 and every fuel trim, a fuel trim map that fills in by itself while the engine runs, and stacked graphs underneath. "
+    "Status lights across the top show at a glance: rich / lean / center and O2 control problem per bank, fuel trim, bank-to-bank, "
+    "engine temp, closed loop, idle vacuum, charging, MIL and Mode $06. On a computer it uses the whole width of the screen; on a "
+    "phone it stacks top to bottom",
+    "NEW: Mode $06 now marks tests that still pass but are within 10% of their limit in yellow (CLOSE), and lists every test with "
+    "its value and limits — failed ones first",
 ]
 
 st.markdown(
@@ -4990,6 +4998,47 @@ h3 { font-size: .78rem; font-weight: 700; text-transform: uppercase; letter-spac
   letter-spacing: -.02em; }
 .box, .chart { background: rgba(15,22,36,.85); border: 1px solid var(--line); border-radius: 10px; }
 canvas.tplot { background: rgba(15,22,36,.85); border: 1px solid var(--line); border-radius: 10px; }
+/* ===== 🖥️ Pro view ===== */
+#proBtn { margin-left:10px; padding:4px 10px; font-size:.74rem; vertical-align:middle; text-transform:none; letter-spacing:0; }
+#proBtn.on { border-color: var(--b) !important; color: var(--b) !important; }
+#pro { display:grid; grid-template-columns: 250px minmax(0,1fr) minmax(0,360px); grid-template-areas: "bar bar bar" "ch lights lights" "ch gauges map" "ch strips strips";
+  gap:10px; margin:6px 0 14px; align-items:start; }
+#pro[hidden] { display:none; }
+.pbarrow { grid-area:bar; display:flex; gap:6px; flex-wrap:wrap; align-items:center; font-size:.8rem; color:var(--muted); }
+.pbtn { padding:4px 10px !important; font-size:.76rem !important; }
+.pbtn.on { border-color: var(--g) !important; color: var(--g) !important; }
+.pchl { grid-area:ch; background:rgba(15,22,36,.85); border:1px solid var(--line); border-radius:10px; overflow:auto; max-height:900px; font-size:.78rem; align-self:stretch; }
+.pchl .hd { position:sticky; top:0; z-index:1; background:#141C2E; display:flex; justify-content:space-between; padding:6px 8px; color:var(--muted); font-weight:600; border-bottom:1px solid var(--line); }
+.chr { display:flex; align-items:center; gap:6px; padding:4px 8px; border-bottom:1px solid rgba(255,255,255,.04); cursor:pointer; }
+.chr:hover { background:rgba(255,255,255,.05); } .chr.mine { background:rgba(56,189,248,.10); }
+.chr i { width:9px; height:9px; border-radius:50%; border:1px solid var(--s); flex:none; }
+.chr .cn { flex:1; min-width:0; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; color:var(--w); }
+.chr .cv { font-family:'JetBrains Mono',monospace; color:var(--b); white-space:nowrap; font-size:.76rem; }
+.plights { grid-area:lights; display:flex; gap:8px; flex-wrap:wrap; }
+.pcol { display:flex; flex-direction:column; gap:4px; flex:1 1 120px; min-width:112px; }
+.pch { font-size:.68rem; color:var(--muted); text-transform:uppercase; font-weight:700; text-align:center; letter-spacing:.04em; }
+.plt { border-radius:6px; padding:5px 6px; text-align:center; font-size:.72rem; line-height:1.15; border:1px solid rgba(255,255,255,.08); }
+.plt b { display:block; font-weight:700; letter-spacing:.02em; }
+.plt span { display:block; font-family:'JetBrains Mono',monospace; font-size:.68rem; opacity:.9; }
+.plt.off { background:#1A2232; color:#56657A; } .plt.n { background:#1A2232; color:#56657A; }
+.plt.g { background:#16A34A; color:#03140A; } .plt.y { background:#FACC15; color:#1A1400; } .plt.r { background:#DC2626; color:#fff; } .plt.b { background:#38BDF8; color:#031018; }
+.pgauge { grid-area:gauges; background:#04070D; border:1px solid var(--line); border-radius:10px; padding:8px; min-width:0; }
+.pdials { display:grid; grid-template-columns: 1fr 2fr 2fr 1fr; gap:8px; align-items:center; }
+.pdials .sm { display:grid; gap:8px; }
+canvas.pdial { width:100%; aspect-ratio:1 / 1; display:block; }
+.pbars { display:flex; gap:4px; margin-top:8px; overflow-x:auto; padding-bottom:2px; }
+canvas.pbarc { width:56px; height:170px; flex:none; display:block; }
+.pmapw { grid-area:map; background:rgba(15,22,36,.85); border:1px solid var(--line); border-radius:10px; padding:8px; overflow-x:auto; min-width:0; }
+.pmap { margin:2px 0 8px; } .pmap td { font-size:.7rem; padding:4px 2px; } .pmap th { font-size:.6rem; padding:3px 2px; }
+.pmap td.here { outline:2px solid #F8FAFC; outline-offset:-2px; }
+.pmt { font-size:.8rem; font-weight:700; margin:2px 0; color:var(--w); }
+.pstrips { grid-area:strips; display:flex; flex-direction:column; gap:4px; min-width:0; }
+canvas.pstrip { width:100%; height:96px; display:block; background:linear-gradient(180deg,#0B1530 0%,#050912 100%); border:1px solid var(--line); border-radius:8px; touch-action:pan-y; }
+@media (max-width: 900px) {
+  #pro { grid-template-columns: minmax(0,1fr); grid-template-areas: "bar" "lights" "gauges" "strips" "map" "ch"; }
+  .pchl { max-height:360px; }
+  .pdials { grid-template-columns: 1fr 1fr; } .pdials .big { order:1; } .pdials .sm { order:2; grid-template-columns: 1fr 1fr; }
+}
 </style>
 </head>
 <body>
@@ -5027,7 +5076,8 @@ canvas.tplot { background: rgba(15,22,36,.85); border: 1px solid var(--line); bo
   <h3 style="color:var(--b)">🧭 ALL MODULES <span id="modNote" class="note">ABS, airbag, body, HVAC, cluster… scanned automatically after connect</span></h3>
   <div id="modBox" class="box">Not scanned yet.</div>
 
-  <h3 style="color:var(--g)">📈 LIVE DATA (MODE 01) <span id="rate" class="note"></span></h3>
+  <h3 style="color:var(--g)">📈 LIVE DATA (MODE 01) <span id="rate" class="note"></span><button id="proBtn" title="Gauges, status lights, fuel trim map and stacked graphs, laid out for a computer screen">🖥️ Pro view</button></h3>
+  <div id="pro" hidden></div>
   <div id="plausBox"></div>
   <div id="graphs">
     <div class="gbar" id="gbar">📈 Tap any reading to graph it live (up to 4 at once).</div>
@@ -7858,6 +7908,7 @@ async function loadReadiness() {
     : ["Catalyst", "Heated Catalyst", "EVAP", "Secondary Air", "A/C Refrigerant", "O2 Sensor", "O2 Heater", "EGR / VVT"];
   names.forEach((n, bit) => { if (n) mons.push([n, C, bit, D, bit]); });
   const mil = (A & 0x80) !== 0, count = A & 0x7F;
+  milNow = mil; milCount = count;   // for the Pro view status lights
   let html = `<div style="margin-bottom:8px;font-weight:700;color:${mil ? "var(--r)" : "var(--g)"}">MIL ${mil ? "ON" : "OFF"} · ${count} emissions code(s)${diesel ? " · Diesel" : ""}</div>`;
   html += `<div class="grid" style="grid-template-columns:repeat(auto-fit,minmax(130px,1fr));margin:0">`;
   readinessSummary = `MIL ${mil ? "ON" : "OFF"}, ${count} codes. `;
@@ -7900,6 +7951,15 @@ function parse06(raw, mid) {
   return recs;
 }
 let mode6Summary = "";
+function m6Near(r) {   // a PASS that is within 10% of its limit — worth a look before it turns into a code
+  if (!r.pass) return false;
+  const real = (x) => !(x === 0 || x === 65535 || x === 32767 || x === -32768 || x === 255);
+  const span = r.mx - r.mn;
+  if (real(r.mn) && real(r.mx) && span > 0) return (r.v - r.mn) / span < 0.1 || (r.mx - r.v) / span < 0.1;
+  if (real(r.mx)) return r.mx - r.v <= Math.abs(r.mx) * 0.1;
+  if (real(r.mn)) return r.v - r.mn <= Math.abs(r.mn) * 0.1;
+  return false;
+}
 async function loadMode6() {
   const box = $("m6Box");
   if (!isCan) { box.textContent = "Mode $06 decoding needs a CAN vehicle (most 2008+)."; mode6Summary = "Not available (non-CAN)"; return; }
@@ -7907,7 +7967,7 @@ async function loadMode6() {
   const sup = await supported("06", ["00", "20", "40", "60", "80", "A0"]);
   misMids = [...(sup || new Set(DEFAULT_MIDS))].filter((m) => m >= "A2" && m <= "AD").sort();
   const mids = sup ? [...sup].filter((m) => MID_NAMES[m]) : DEFAULT_MIDS;
-  let html = "", lines = [];
+  let html = "", lines = [], rows = [];
   for (const mid of mids) {
     const recs = parse06(await sendCmd("06" + mid, 1000), mid);
     if (!recs.length) continue;
@@ -7920,16 +7980,29 @@ async function loadMode6() {
       text = `Now ${c} · Avg ${a}`;
       lines.push(`${name}: current-cycle ${c}, 10-cycle avg ${a}`);
     } else {
-      const fails = recs.filter((r) => !r.pass).length;
-      color = fails ? "r" : "g";
-      text = fails ? `FAIL ${fails}/${recs.length}` : `PASS (${recs.length})`;
-      lines.push(`${name}: ` + recs.map((r) => `TID $${r.tid.toString(16).toUpperCase().padStart(2, "0")} val ${r.v} [${r.mn}..${r.mx}] ${r.pass ? "PASS" : "FAIL"}`).join("; "));
+      const fails = recs.filter((r) => !r.pass).length, near = recs.filter(m6Near).length;
+      color = fails ? "r" : near ? "y" : "g";
+      text = fails ? `FAIL ${fails}/${recs.length}` : near ? `CLOSE ${near}/${recs.length}` : `PASS (${recs.length})`;
+      lines.push(`${name}: ` + recs.map((r) => `TID $${r.tid.toString(16).toUpperCase().padStart(2, "0")} val ${r.v} [${r.mn}..${r.mx}] ${r.pass ? (m6Near(r) ? "PASS (within 10% of the limit)" : "PASS") : "FAIL"}`).join("; "));
+      recs.forEach((r) => rows.push({ name, r, near: m6Near(r) }));
     }
     html += `<div class="mon" style="border-color:var(--${color})"><div class="l">${name}</div><div class="v" style="color:var(--${color})">${text}</div></div>`;
     box.innerHTML = `<div class="grid" style="grid-template-columns:repeat(auto-fit,minmax(140px,1fr));margin:0">${html}</div>`;
   }
   mode6Summary = lines.join("\n") || "No Mode $06 results returned";
-  if (!html) box.textContent = "ECM returned no Mode $06 results.";
+  if (!html) { box.textContent = "ECM returned no Mode $06 results."; return; }
+  const nf = rows.filter((x) => !x.r.pass).length, nn = rows.filter((x) => x.near).length;
+  m6State = { fail: nf, near: nn, n: rows.length };
+  rows.sort((a, b) => (a.r.pass - b.r.pass) || (b.near - a.near));
+  const hx = (n) => "$" + n.toString(16).toUpperCase().padStart(2, "0");
+  box.innerHTML = `<div class="grid" style="grid-template-columns:repeat(auto-fit,minmax(140px,1fr));margin:0">${html}</div>` +
+    `<details style="margin-top:8px"${nf || nn ? " open" : ""}><summary style="cursor:pointer;color:var(--w)">Every test result — ` +
+    `<span class="grade-r">${nf} failed</span> · <span class="grade-y">${nn} within 10% of the limit</span> · ${rows.length} total</summary>` +
+    `<table class="ttab"><tr><th style="text-align:left">Monitor</th><th>Test</th><th>Value</th><th>Min</th><th>Max</th><th>Result</th></tr>` +
+    rows.map(({ name, r, near }) => { const c = !r.pass ? "r" : near ? "y" : "g";
+      return `<tr style="${c === "g" ? "" : `background:${c === "r" ? "rgba(239,68,68,.16)" : "rgba(245,158,11,.14)"}`}"><td style="text-align:left">${esc(name)}</td><td>TID ${hx(r.tid)}</td>` +
+        `<td class="grade-${c}">${r.v}</td><td>${r.mn}</td><td>${r.mx}</td><td class="grade-${c}">${!r.pass ? "FAIL" : near ? "CLOSE" : "PASS"}</td></tr>`; }).join("") +
+    `</table><div class="note">Raw values as the computer reports them (no unit conversion). Yellow = still passing but within 10% of the limit — a monitor that's about to fail.</div></details>`;
 }
 
 // ===================== Live loop =====================
@@ -10414,6 +10487,368 @@ document.addEventListener("click", (e) => {
 document.addEventListener("toggle", (e) => { if (e.target.matches && e.target.matches("[data-drvlist]")) T.drivesOpen = e.target.open; }, true);
 
 renderTests();
+
+// ===================== 🖥️ PRO VIEW: channel list · gauges · status lights · live fuel trim map · stacked graphs =====================
+// A second way to look at the same live data, laid out like a PC tuning / scan program. Built for a computer screen (it widens the
+// page); on a phone it stacks top to bottom. Nothing here sends anything to the car — it only reads what the live loop already reads.
+var milNow = null, milCount = null, m6State = null;   // filled in by the readiness and Mode $06 reads
+const PRO = { on: false, win: 60, frozen: null, hover: null, mine: [], chSig: "", stripSig: "", barSig: "", trim: null, cur: null,
+  lastMap: 0, lastLights: 0, rpmMax: 7000 };
+const PRO_COLORS = ["#F87171", "#34D399", "#E2E8F0", "#FBBF24"];
+const PRO_STRIPS = [
+  ["Engine", ["rpm", "spd", "tps"]],
+  ["Air", ["maf", "map", "load"]],
+  ["Bank 1 fuel", ["stft1", "ltft1", "o2b1s1"]],
+  ["Bank 2 fuel", ["stft2", "ltft2", "o2b2s1"]],
+  ["Spark · charging · temp", ["timing", "volt", "ect"]],
+];
+const proHas = (id) => (HIST[id] || []).length > 0;
+const proNewTrim = () => [1, 2].map(() => MAP_LOAD.map(() => MAP_RPM.map(() => ({ s: 0, n: 0 }))));
+PRO.trim = proNewTrim();
+
+function proWide(on) {   // a computer screen gets the whole width of the page while Pro view is on
+  try {
+    const d = window.parent.document; let s = d.getElementById("tdgProWide");
+    if (on && !s) { s = d.createElement("style"); s.id = "tdgProWide"; s.textContent = ".block-container { max-width: 1680px !important; }"; d.head.appendChild(s); }
+    if (!on && s) s.remove();
+  } catch (_) {}
+}
+function proSet(on) {
+  PRO.on = !!on;
+  lsSet("tdg_pro", PRO.on);
+  $("pro").hidden = !PRO.on;
+  $("proBtn").classList.toggle("on", PRO.on);
+  $("proBtn").textContent = PRO.on ? "✕ Exit Pro view" : "🖥️ Pro view";
+  ["liveGrid", "gbar", "charts"].forEach((id) => { const el = $(id); if (el) el.style.display = PRO.on ? "none" : ""; });
+  proWide(PRO.on);
+  if (PRO.on) { PRO.chSig = PRO.stripSig = PRO.barSig = ""; proBuild(); proTick(true); }
+  fitHeight();
+}
+function proBuild() {
+  $("pro").innerHTML = `
+    <div class="pbarrow"><b style="color:var(--w)">🖥️ Pro view</b>
+      <span>Graph window:</span>${[[30, "30 s"], [60, "1 min"], [180, "3 min"], [600, "10 min"]].map(([s, t]) =>
+        `<button class="pbtn${PRO.win === s ? " on" : ""}" data-pwin="${s}">${t}</button>`).join("")}
+      <button class="pbtn${PRO.frozen ? " on" : ""}" id="proFreeze">${PRO.frozen ? "▶ Resume" : "⏸ Freeze graphs"}</button>
+      <span class="note">Tap a reading on the left to add it to the top graph (up to 4). Move over a graph to read every line at that moment.</span></div>
+    <div class="pchl" id="proCh"></div>
+    <div class="plights" id="proLights"></div>
+    <div class="pgauge"><div class="pdials">
+        <div class="sm"><canvas class="pdial" id="pgMaf"></canvas><canvas class="pdial" id="pgMap"></canvas></div>
+        <canvas class="pdial big" id="pgRpm"></canvas><canvas class="pdial big" id="pgSpd"></canvas>
+        <div class="sm"><canvas class="pdial" id="pgEct"></canvas><canvas class="pdial" id="pgIat"></canvas></div>
+      </div><div class="pbars" id="proBars"></div></div>
+    <div class="pmapw" id="proMap"></div>
+    <div class="pstrips" id="proStrips"></div>`;
+}
+
+// ---------- channel list ----------
+function proChannelIds() {
+  const order = LIVE_TILES.map((t) => t[0]), histIds = HIST_TILES.map((t) => t[0]);
+  const others = Object.keys(LABEL).filter((id) => !order.includes(id) && !histIds.includes(id));
+  return [...order, ...others].filter((id) => shown[id] != null && shown[id] !== "--" && shown[id] !== "N/A");
+}
+function proColorOf(id) {
+  const k = PRO.mine.indexOf(id); if (k >= 0) return PRO_COLORS[k];
+  for (const [, ids] of PRO_STRIPS) { const j = ids.filter(proHas).indexOf(id); if (j >= 0) return PRO_COLORS[j]; }
+  return "";
+}
+function proChannels() {
+  const box = $("proCh"); if (!box) return;
+  const ids = proChannelIds(), sig = ids.join(",") + "|" + PRO.mine.join(",");
+  if (sig !== PRO.chSig) {
+    PRO.chSig = sig;
+    box.innerHTML = `<div class="hd"><span>Reading</span><span>Value</span></div>` + (ids.length ? ids.map((id) => {
+      const c = proColorOf(id);
+      return `<div class="chr${PRO.mine.includes(id) ? " mine" : ""}" data-ch="${id}"><i style="${c ? `background:${c};border-color:${c}` : ""}"></i>` +
+        `<span class="cn">${esc(LABEL[id] || id)}</span><span class="cv" data-cv="${id}"></span></div>`;
+    }).join("") : `<div class="note" style="padding:10px">Connect to the car — every reading it gives shows up here.</div>`);
+  }
+  box.querySelectorAll("[data-cv]").forEach((el) => { const t = shown[el.dataset.cv] || ""; if (el.textContent !== t) el.textContent = t; });
+}
+
+// ---------- status lights ----------
+function proLight(txt, st, sub) { return `<div class="plt ${st}"><b>${txt}</b>${sub ? `<span>${esc(sub)}</span>` : ""}</div>`; }
+function proTotal(b) {   // total fuel trim for a bank, only when the trims mean something (closed loop, no fuel cut)
+  if (!fresh("stft" + b, 4) || !trimsTrustworthy()) return null;
+  const hasLt = proHas("ltft" + b);
+  if (hasLt && !fresh("ltft" + b, 10)) return null;
+  return (num["stft" + b] ?? 0) + (hasLt ? (num["ltft" + b] ?? 0) : 0);
+}
+function proO2State(b) {
+  const id = "o2b" + b + "s1"; if (!fresh(id, 4)) return null;
+  const v = num[id];
+  if (/λ/.test(shown[id] || "")) return v < 0.98 ? "rich" : v > 1.02 ? "lean" : "center";   // wideband: lambda
+  return v > 0.55 ? "rich" : v < 0.35 ? "lean" : "center";                                   // narrowband: volts
+}
+function proControlProblem(b) {   // a warm, running, closed-loop engine whose front O2 hasn't crossed rich/lean in 10 s
+  const id = "o2b" + b + "s1";
+  if (!fresh(id, 4) || /λ/.test(shown[id] || "")) return null;
+  if (!/^CL/.test(shown.fss || "") || (num.rpm ?? 0) < 500 || (num.ect ?? 0) < 160 || !trimsTrustworthy()) return null;
+  const t = nowS(), pts = (HIST[id] || []).filter((p) => p[0] > t - 10);
+  if (pts.length < 8 || pts[0][0] > t - 8) return null;   // not enough history yet
+  let lo = Infinity, hi = -Infinity; for (const p of pts) { if (p[1] < lo) lo = p[1]; if (p[1] > hi) hi = p[1]; }
+  return !(lo < 0.3 && hi > 0.6);
+}
+function proVacuum() {   // warm idle only: baro minus MAP, in inches of mercury
+  if (!fresh("map", 3) || !fresh("rpm", 3) || (num.rpm ?? 0) < 400 || (num.rpm ?? 0) > 1100 || (num.spd ?? 0) > 1) return null;
+  if (fresh("ect", 30) && num.ect < 160) return null;
+  const baro = fresh("baro", 120) && num.baro > 20 ? num.baro : 29.92;
+  return baro - num.map * 2.03602;
+}
+function proLightsHtml() {
+  const banks = proHas("stft2") || proHas("o2b2s1") ? [1, 2] : [1];
+  const run = fresh("rpm", 3) && (num.rpm ?? 0) > 400;
+  const bankCol = (b) => {
+    const s = proO2State(b), cp = proControlProblem(b), tt = proTotal(b);
+    return `<div class="pcol"><div class="pch">Bank ${b}</div>` +
+      proLight("RICH", s === "rich" ? "y" : "off") + proLight("LEAN", s === "lean" ? "b" : "off") + proLight("CENTER", s === "center" ? "g" : "off") +
+      proLight("CONTROL PROBLEM", cp ? "r" : "off", cp ? "O2 not switching" : "") +
+      proLight("FUEL TRIM", tt == null ? "off" : ftGrade(tt), tt == null ? (run ? "waits for closed loop" : "") :
+        (tt > 0 ? "+" : "") + tt.toFixed(1) + "%" + (Math.abs(tt) > 10 ? (tt > 0 ? " lean" : " rich") : "")) + `</div>`;
+  };
+  const t1 = proTotal(1), t2 = banks.length > 1 ? proTotal(2) : null;
+  const bb = t1 != null && t2 != null ? Math.abs(t1 - t2) : null;
+  const ect = fresh("ect", 15) ? num.ect : null, vac = proVacuum(), v = fresh("volt", 20) ? num.volt : null;
+  const fs = shown.fss && shown.fss !== "--" && shown.fss !== "N/A" ? shown.fss : null;
+  let chg;
+  if (v == null) chg = proLight("CHARGING", "off");
+  else if (run) chg = v < 12.8 ? proLight("CHARGING LOW", "r", v.toFixed(1) + " V") : v < 13.3 ? proLight("CHARGING LOW", "y", v.toFixed(1) + " V")
+    : v <= 14.9 ? proLight("CHARGING OK", "g", v.toFixed(1) + " V") : v <= 15.3 ? proLight("CHARGING HIGH", "y", v.toFixed(1) + " V") : proLight("CHARGING HIGH", "r", v.toFixed(1) + " V");
+  else chg = v >= 12.4 ? proLight("BATTERY OK", "g", v.toFixed(1) + " V, engine off") : v >= 12.0 ? proLight("BATTERY LOW", "y", v.toFixed(1) + " V, engine off") : proLight("BATTERY LOW", "r", v.toFixed(1) + " V, engine off");
+  const m6 = m6State;
+  const common = `<div class="pcol"><div class="pch">Engine</div>` +
+    proLight(ect == null ? "ENGINE TEMP" : ect >= 230 ? "OVERHEATING" : ect >= 180 ? "ENGINE WARM" : "WARMING UP",
+      ect == null ? "off" : ect >= 230 ? "r" : ect >= 180 ? "g" : "y", ect == null ? "" : Math.round(ect) + " °F") +
+    proLight("FUEL CONTROL", fs == null ? "off" : /fault/i.test(fs) ? "r" : /^CL/.test(fs) ? "g" : "y", fs ? (/^CL/.test(fs) ? "closed loop" : fs) : "") +
+    proLight("ENGINE VACUUM", vac == null ? "off" : vac >= 17 ? "g" : vac >= 15 ? "y" : "r", vac == null ? "warm idle only" : vac.toFixed(1) + " inHg") +
+    (banks.length > 1 ? proLight("BANK TO BANK", bb == null ? "off" : bb <= 8 ? "g" : bb <= 15 ? "y" : "r", bb == null ? "" : bb.toFixed(1) + "% apart") : "") +
+    `</div><div class="pcol"><div class="pch">Electrical · codes</div>` + chg +
+    proLight(milNow == null ? "MIL" : milNow ? "MIL ON" : "MIL OFF", milNow == null ? "off" : milNow ? "r" : "g",
+      milCount == null ? "" : milCount + " emissions code" + (milCount === 1 ? "" : "s")) +
+    proLight("MODE $06", !m6 ? "off" : m6.fail ? "r" : m6.near ? "y" : "g",
+      !m6 ? "" : m6.fail ? m6.fail + " failing" : m6.near ? m6.near + " close to the limit" : "all passing") + `</div>`;
+  return banks.map(bankCol).join("") + common;
+}
+
+// ---------- gauges ----------
+function proCanvas(cv) {
+  const dpr = window.devicePixelRatio || 1, W = cv.clientWidth, H = cv.clientHeight;
+  if (!W || !H) return null;
+  if (cv.width !== Math.round(W * dpr) || cv.height !== Math.round(H * dpr)) { cv.width = Math.round(W * dpr); cv.height = Math.round(H * dpr); }
+  const g = cv.getContext("2d"); g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, W, H);
+  return { g, W, H };
+}
+function proDial(cv, v, lo, hi, label, valTxt, opt = {}) {
+  const c = cv && proCanvas(cv); if (!c) return;
+  const { g, W, H } = c, cx = W / 2, cy = H / 2, r = Math.min(W, H) / 2 - 3;
+  const face = g.createRadialGradient(cx, cy - r * 0.3, r * 0.1, cx, cy, r);
+  face.addColorStop(0, "#1D4ED8"); face.addColorStop(0.55, "#0C2461"); face.addColorStop(1, "#050B1A");
+  g.fillStyle = face; g.beginPath(); g.arc(cx, cy, r, 0, 7); g.fill();
+  g.lineWidth = Math.max(2, r * 0.06); g.strokeStyle = "#CBD5E1"; g.stroke();
+  const a0 = Math.PI * 0.75, a1 = Math.PI * 2.25, clamp = (x) => Math.min(hi, Math.max(lo, x));
+  const ang = (x) => a0 + (clamp(x) - lo) / (hi - lo) * (a1 - a0);
+  if (opt.red != null) { g.strokeStyle = "rgba(239,68,68,.95)"; g.lineWidth = r * 0.08; g.beginPath(); g.arc(cx, cy, r * 0.84, ang(opt.red), a1); g.stroke(); }
+  if (opt.yellow != null) { g.strokeStyle = "rgba(250,204,21,.9)"; g.lineWidth = r * 0.08; g.beginPath(); g.arc(cx, cy, r * 0.84, ang(opt.yellow), ang(opt.red ?? hi)); g.stroke(); }
+  const n = opt.ticks || 10, minor = opt.minor ?? 2;
+  g.strokeStyle = "#E2E8F0"; g.fillStyle = "#E2E8F0"; g.textAlign = "center"; g.textBaseline = "middle";
+  g.font = `600 ${Math.max(8, r * (opt.small ? 0.2 : 0.14))}px Inter, sans-serif`;
+  for (let i = 0; i <= n * minor; i++) {
+    const a = a0 + (a1 - a0) * i / (n * minor), major = i % minor === 0;
+    g.lineWidth = major ? Math.max(1.5, r * 0.025) : 1;
+    g.beginPath(); g.moveTo(cx + Math.cos(a) * r * (major ? 0.74 : 0.8), cy + Math.sin(a) * r * (major ? 0.74 : 0.8));
+    g.lineTo(cx + Math.cos(a) * r * 0.9, cy + Math.sin(a) * r * 0.9); g.stroke();
+    if (major && (!opt.labelEvery || (i / minor) % opt.labelEvery === 0)) {
+      const val = (lo + (hi - lo) * i / (n * minor)) / (opt.div || 1);
+      g.fillText(String(Math.round(val * 10) / 10), cx + Math.cos(a) * r * 0.58, cy + Math.sin(a) * r * 0.58);
+    }
+  }
+  g.fillStyle = "#93C5FD"; g.font = `700 ${Math.max(8, r * (opt.small ? 0.15 : 0.11))}px Inter, sans-serif`;
+  g.fillText(label, cx, cy - r * 0.24);
+  g.fillStyle = v == null ? "#64748B" : "#F8FAFC"; g.font = `700 ${Math.max(9, r * (opt.small ? 0.22 : 0.19))}px 'JetBrains Mono', monospace`;
+  g.fillText(v == null ? "--" : valTxt, cx, cy + r * 0.74);
+  if (v != null && isFinite(v)) {
+    const a = ang(v);
+    g.strokeStyle = "#F97316"; g.lineWidth = Math.max(2, r * 0.045); g.lineCap = "round";
+    g.beginPath(); g.moveTo(cx - Math.cos(a) * r * 0.12, cy - Math.sin(a) * r * 0.12); g.lineTo(cx + Math.cos(a) * r * 0.82, cy + Math.sin(a) * r * 0.82); g.stroke();
+    g.lineCap = "butt";
+  }
+  g.fillStyle = "#94A3B8"; g.beginPath(); g.arc(cx, cy, r * 0.08, 0, 7); g.fill();
+}
+const PRO_BARS = [
+  ["timing", "Spark", -10, 50], ["tps", "TPS", 0, 100], ["load", "Load", 0, 100], ["app", "Pedal", 0, 100],
+  ["o2b1s1", "O2 B1", 0, 1], ["o2b2s1", "O2 B2", 0, 1], ["stft1", "ST B1", -25, 25], ["ltft1", "LT B1", -25, 25],
+  ["stft2", "ST B2", -25, 25], ["ltft2", "LT B2", -25, 25], ["volt", "Volts", 10, 16],
+];
+function proBarRange(id, lo, hi) { return /^o2/.test(id) && /λ/.test(shown[id] || "") ? [0.7, 1.3] : [lo, hi]; }
+function proDrawBar(cv, id, label, lo0, hi0) {
+  const c = proCanvas(cv); if (!c) return;
+  const { g, W, H } = c, [lo, hi] = proBarRange(id, lo0, hi0), v = fresh(id, 5) ? num[id] : null;
+  const top = 18, bot = H - 20, x = W / 2 - 12, w = 16;
+  g.fillStyle = "#93C5FD"; g.font = "700 10px Inter, sans-serif"; g.textAlign = "center"; g.textBaseline = "top"; g.fillText(label, W / 2, 2);
+  const tr = g.createLinearGradient(x, 0, x + w, 0); tr.addColorStop(0, "#0B1A3A"); tr.addColorStop(0.5, "#1E3A8A"); tr.addColorStop(1, "#0B1A3A");
+  g.fillStyle = tr; g.fillRect(x, top, w, bot - top); g.strokeStyle = "#CBD5E1"; g.lineWidth = 1; g.strokeRect(x + 0.5, top + 0.5, w - 1, bot - top - 1);
+  const Y = (val) => bot - (Math.min(hi, Math.max(lo, val)) - lo) / (hi - lo) * (bot - top);
+  g.fillStyle = "#94A3B8"; g.font = "8px Inter, sans-serif"; g.textAlign = "left"; g.textBaseline = "middle";
+  [hi, (lo + hi) / 2, lo].forEach((t) => { const y = Y(t); g.fillText(String(Math.round(t * 10) / 10), x + w + 2, y); g.beginPath(); g.moveTo(x + w - 4, y); g.lineTo(x + w, y); g.stroke(); });
+  if (v != null && isFinite(v)) {
+    const base = lo < 0 && hi > 0 ? 0 : lo, y0 = Y(base), y1 = Y(v);
+    const trim = /^(st|lt)ft/.test(id), bad = trim ? (Math.abs(v) > 20 ? "#EF4444" : Math.abs(v) > 10 ? "#FACC15" : "#38BDF8") : "#38BDF8";
+    g.fillStyle = bad; g.fillRect(x + 3, Math.min(y0, y1), w - 6, Math.max(2, Math.abs(y1 - y0)));
+    if (lo < 0 && hi > 0) { g.strokeStyle = "#F8FAFC"; g.beginPath(); g.moveTo(x - 2, y0); g.lineTo(x + w + 2, y0); g.stroke(); }
+  }
+  g.fillStyle = v == null ? "#64748B" : "#F8FAFC"; g.font = "700 10px 'JetBrains Mono', monospace"; g.textAlign = "center"; g.textBaseline = "bottom";
+  g.fillText(v == null ? "--" : fmtNum(v), W / 2, H - 2);
+}
+function proGauges() {
+  const val = (id, age = 3) => (fresh(id, age) && num[id] != null && isFinite(num[id]) ? num[id] : null);
+  const rpm = val("rpm");
+  if (rpm != null && rpm > PRO.rpmMax - 700) PRO.rpmMax = Math.min(10000, Math.ceil((rpm + 1200) / 1000) * 1000);
+  proDial($("pgRpm"), rpm, 0, PRO.rpmMax, "RPM x1000", rpm == null ? "" : Math.round(rpm) + "", { ticks: PRO.rpmMax / 1000, div: 1000, red: PRO.rpmMax - 1000, yellow: PRO.rpmMax - 1500, minor: 5 });
+  const spd = val("spd");
+  proDial($("pgSpd"), spd, 0, 140, "MPH", spd == null ? "" : Math.round(spd) + "", { ticks: 14, labelEvery: 2, minor: 2 });
+  const L = engineLiters() || 3, mafHi = Math.max(50, Math.ceil(L * 55 / 25) * 25), maf = val("maf");
+  proDial($("pgMaf"), maf, 0, mafHi, "MAF g/s", maf == null ? "" : maf.toFixed(1), { small: true, ticks: 5, minor: 2 });
+  const map = val("map"), mapHi = (num.map ?? 0) > 15 || proHas("boost") ? 30 : 15;
+  proDial($("pgMap"), map, 0, mapHi, "MAP psi", map == null ? "" : map.toFixed(1), { small: true, ticks: mapHi === 30 ? 6 : 5, minor: 2 });
+  const ect = val("ect", 15);
+  proDial($("pgEct"), ect, 40, 260, "ECT °F", ect == null ? "" : Math.round(ect) + "", { small: true, ticks: 4, minor: 2, red: 235 });
+  const iat = val("iat", 15);
+  proDial($("pgIat"), iat, 0, 200, "IAT °F", iat == null ? "" : Math.round(iat) + "", { small: true, ticks: 4, minor: 2, red: 160 });
+  const box = $("proBars"); if (!box) return;
+  const bars = PRO_BARS.filter(([id]) => proHas(id)), sig = bars.map((b) => b[0]).join(",");
+  if (sig !== PRO.barSig) {
+    PRO.barSig = sig;
+    box.innerHTML = bars.length ? bars.map(([id]) => `<canvas class="pbarc" data-bar="${id}"></canvas>`).join("") : `<div class="note">Bar gauges appear as the car sends each reading.</div>`;
+  }
+  bars.forEach(([id, label, lo, hi]) => { const cv = box.querySelector(`[data-bar="${id}"]`); if (cv) proDrawBar(cv, id, label, lo, hi); });
+}
+
+// ---------- live fuel trim map (fills by itself while the engine runs) ----------
+function proTrimSample() {
+  PRO.cur = null;
+  if (!connected || !fresh("rpm", 3) || !fresh("load", 3) || (num.rpm ?? 0) < 400) return;
+  const li = binOf(MAP_LOAD, num.load), ri = binOf(MAP_RPM, num.rpm);
+  if (li < 0 || ri < 0) return;
+  PRO.cur = [li, ri];
+  [1, 2].forEach((b) => {
+    const v = proTotal(b); if (v == null) return;
+    const c = PRO.trim[b - 1][li][ri];
+    if (c.n >= 300) { c.s *= 299 / 300; c.n = 299; }   // the newest few minutes count most, so a repair shows up
+    c.s += v; c.n += 1;
+  });
+}
+function proMapHtml() {
+  const banks = proHas("stft2") ? [1, 2] : [1];
+  const one = (b) => {
+    const G = PRO.trim[b - 1];
+    return `<div class="pmt">Bank ${b} <span class="note">total trim % · load ↓ RPM →</span></div>` +
+      `<table class="ttab mapgrid pmap"><tr><th></th>${MAP_RPM.map((r) => `<th>${r[2]}</th>`).join("")}</tr>` +
+      MAP_LOAD.map((l, li) => `<tr><th style="text-align:left">${l[2]}</th>${MAP_RPM.map((r, ri) => {
+        const c = G[li][ri], here = PRO.cur && PRO.cur[0] === li && PRO.cur[1] === ri, v = c.n >= 5 ? c.s / c.n : null;
+        return `<td class="${here ? "here" : ""}" style="background:${v == null ? "transparent" : GRID_BG[ftGrade(v)]}" title="${Math.round(c.n)} samples">` +
+          `${v == null ? (c.n ? `<span class="grade-n">${Math.round(c.n)}</span>` : "") : (v > 0 ? "+" : "") + v.toFixed(1)}</td>`;
+      }).join("")}</tr>`).join("") + `</table>`;
+  };
+  return `<div class="pmt" style="font-size:.9rem">🗺️ Fuel trim map</div>` + banks.map(one).join("") +
+    `<div class="note">Fills in by itself while the engine runs (closed loop only, never during decel fuel cut). The outlined box is where the engine is right now. ` +
+    `Green ±10% · yellow ±10–20% · red beyond. Lean only at idle → vacuum leak; lean growing with load → fuel delivery or MAF. ` +
+    `<button class="pbtn" id="proTrimReset">Reset map</button></div>`;
+}
+
+// ---------- stacked graphs ----------
+function proStrips() {
+  const box = $("proStrips"); if (!box) return;
+  const list = [["Your picks", PRO.mine], ...PRO_STRIPS].map(([n, ids]) => [n, ids.filter(proHas)]).filter((x) => x[1].length);
+  const sig = list.map((x) => x[0] + ":" + x[1].join(",")).join("|");
+  if (sig !== PRO.stripSig) {
+    PRO.stripSig = sig;
+    box.innerHTML = list.length ? list.map(([n], k) => `<canvas class="pstrip" data-strip="${k}" title="${esc(n)}"></canvas>`).join("")
+      : `<div class="box" style="margin:0">Graphs appear here as soon as the car sends live data.</div>`;
+    PRO.stripList = list;
+  }
+  const now = PRO.frozen || nowS(), t0 = now - PRO.win;
+  (PRO.stripList || []).forEach(([name, ids], k) => {
+    const cv = box.querySelector(`[data-strip="${k}"]`); if (!cv) return;
+    const c = proCanvas(cv); if (!c) return;
+    const { g, W, H } = c, L = W < 600 ? 118 : 170, R = 6, T = 4, B = k === PRO.stripList.length - 1 ? 14 : 4, pw = W - L - R, ph = H - T - B;
+    g.fillStyle = "rgba(255,255,255,.035)"; g.fillRect(0, 0, L - 6, H);
+    g.strokeStyle = "rgba(255,255,255,.07)"; g.lineWidth = 1;
+    for (let i = 1; i < 4; i++) { const y = T + ph * i / 4; g.beginPath(); g.moveTo(L, y); g.lineTo(L + pw, y); g.stroke(); }
+    for (let i = 1; i < 6; i++) { const x = L + pw * i / 6; g.beginPath(); g.moveTo(x, T); g.lineTo(x, T + ph); g.stroke(); }
+    g.fillStyle = "#64748B"; g.font = "600 9px Inter, sans-serif"; g.textAlign = "left"; g.textBaseline = "top"; g.fillText(name.toUpperCase(), 6, 4);
+    ids.forEach((id, j) => {
+      const color = PRO_COLORS[j % PRO_COLORS.length], pts = (HIST[id] || []).filter((p) => p[0] >= t0 && p[0] <= now);
+      let txt = shown[id] || "";
+      if (PRO.hover != null && pts.length) {
+        let best = pts[0]; for (const p of pts) if (Math.abs(p[0] - PRO.hover) < Math.abs(best[0] - PRO.hover)) best = p;
+        const u = unitOf(id); txt = fmtNum(best[1]) + (u ? " " + u : "");
+      }
+      const y = 18 + j * 16;
+      g.fillStyle = color; g.font = "600 11px Inter, sans-serif"; g.textAlign = "left"; g.textBaseline = "middle";
+      const lab = LABEL[id] || id, room = L < 150 ? 9 : 15; g.fillText(lab.length > room ? lab.slice(0, room - 1) + "…" : lab, 6, y);
+      g.font = "700 11px 'JetBrains Mono', monospace"; g.textAlign = "right"; g.fillText(txt, L - 10, y);
+      if (pts.length < 2) return;
+      let lo = Infinity, hi = -Infinity; for (const p of pts) { if (p[1] < lo) lo = p[1]; if (p[1] > hi) hi = p[1]; }
+      if (hi - lo < 1e-9) { lo -= 1; hi += 1; } else { const pad = (hi - lo) * 0.1; lo -= pad; hi += pad; }
+      const X = (t) => L + (t - t0) / PRO.win * pw, Yv = (v) => T + (1 - (v - lo) / (hi - lo)) * ph;
+      g.strokeStyle = color; g.lineWidth = 1.6; g.lineJoin = "round"; g.beginPath();
+      pts.forEach((p, i) => (i ? g.lineTo(X(p[0]), Yv(p[1])) : g.moveTo(X(p[0]), Yv(p[1])))); g.stroke();
+    });
+    if (PRO.hover != null && PRO.hover >= t0) {
+      const x = L + (Math.min(PRO.hover, now) - t0) / PRO.win * pw;
+      g.strokeStyle = "rgba(255,255,255,.7)"; g.beginPath(); g.moveTo(x, T); g.lineTo(x, T + ph); g.stroke();
+    }
+    if (B > 4) {
+      g.fillStyle = "#64748B"; g.font = "9px Inter, sans-serif"; g.textBaseline = "bottom";
+      g.textAlign = "left"; g.fillText(`-${PRO.win >= 60 ? PRO.win / 60 + " min" : PRO.win + " s"}`, L, H - 1);
+      g.textAlign = "right"; g.fillText(PRO.frozen ? "frozen" : "now", L + pw, H - 1);
+    }
+  });
+}
+function proPointerT(ev, cv) {
+  const r = cv.getBoundingClientRect(), x = (ev.touches ? ev.touches[0].clientX : ev.clientX) - r.left, L = r.width < 600 ? 118 : 170, pw = r.width - L - 6;
+  if (x < L) return null;
+  const now = PRO.frozen || nowS();
+  return now - PRO.win + Math.min(1, Math.max(0, (x - L) / pw)) * PRO.win;
+}
+["mousemove", "touchmove", "touchstart"].forEach((evn) => document.addEventListener(evn, (ev) => {
+  if (!PRO.on) return;
+  const cv = ev.target.closest && ev.target.closest("canvas.pstrip");
+  const t = cv ? proPointerT(ev, cv) : null;
+  if (t !== PRO.hover) { PRO.hover = t; proStrips(); }
+}, { passive: true }));
+document.addEventListener("mouseleave", () => { if (PRO.hover != null) { PRO.hover = null; if (PRO.on) proStrips(); } });
+
+// ---------- clicks ----------
+document.addEventListener("click", (e) => {
+  if (e.target.id === "proBtn") { proSet(!PRO.on); return; }
+  if (!PRO.on) return;
+  const ch = e.target.closest && e.target.closest("[data-ch]");
+  if (ch) {
+    const id = ch.dataset.ch, i = PRO.mine.indexOf(id);
+    if (i >= 0) PRO.mine.splice(i, 1); else { if (PRO.mine.length >= 4) PRO.mine.shift(); PRO.mine.push(id); }
+    PRO.chSig = ""; proTick(true); return;
+  }
+  const w = e.target.closest && e.target.closest("[data-pwin]");
+  if (w) { PRO.win = +w.dataset.pwin; proBuild(); PRO.chSig = PRO.stripSig = PRO.barSig = ""; proTick(true); return; }
+  if (e.target.id === "proFreeze") { PRO.frozen = PRO.frozen ? null : nowS(); proBuild(); PRO.chSig = PRO.stripSig = PRO.barSig = ""; proTick(true); return; }
+  if (e.target.id === "proTrimReset") { PRO.trim = proNewTrim(); PRO.lastMap = 0; proTick(true); }
+});
+
+// ---------- the loop ----------
+let proSampleT = 0;
+function proTick(force) {
+  const t = nowS();
+  if (t - proSampleT >= 0.5) { proSampleT = t; proTrimSample(); }   // the map keeps filling even with Pro view closed
+  if (!PRO.on || (document.hidden && !force)) return;
+  proChannels(); proGauges(); proStrips();
+  if (force || t - PRO.lastLights > 0.5) { PRO.lastLights = t; const el = $("proLights"); if (el) el.innerHTML = proLightsHtml(); }
+  if (force || t - PRO.lastMap > 1.5) { PRO.lastMap = t; const el = $("proMap"); if (el) el.innerHTML = proMapHtml(); }
+}
+setInterval(() => { try { proTick(false); } catch (err) { if (!PRO._errLogged) { PRO._errLogged = true; logEvent("scanner", "Pro view", String(err && err.message || err)); } } }, 250);
+window.addEventListener("resize", () => { if (PRO.on) proTick(true); });
+if (lsGet("tdg_pro", false)) proSet(true);
 </script>
 </body>
 </html>
