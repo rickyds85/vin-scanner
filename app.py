@@ -25,7 +25,7 @@ import zxingcpp
 
 st.set_page_config(page_title="Test Don't Guess", page_icon="⚡", layout="wide")
 
-APP_VERSION = "2026-12-09"
+APP_VERSION = "2026-12-10"
 WHATS_NEW = [
     "Email or text the report to the customer (needs the email/text setup in Secrets)",
     "Job photos: attach pictures to the job; they go on the customer report",
@@ -214,6 +214,8 @@ WHATS_NEW = [
     "its value and limits — failed ones first",
     "FIXED: 🖥️ Pro view now really fills the screen side to side on a computer (it was stuck at the normal page width with empty "
     "space left and right), and it's laid out for computer and tablet screens",
+    "FIXED: the Vgate vLinker MC+ (and other adapters that use a different Bluetooth layout) can now connect — the app used to stop "
+    "with \"No Services matching UUID … found\". It now knows the common OBD adapter layouts and finds the right one by itself",
 ]
 
 st.markdown(
@@ -5682,6 +5684,17 @@ renderRecBar();
 // ===================== ELM327 transport =====================
 const NORDIC = ["6e400001-b5a3-f393-e0a9-e50e24dcca9e", "6e400002-b5a3-f393-e0a9-e50e24dcca9e", "6e400003-b5a3-f393-e0a9-e50e24dcca9e"];
 const FFF0 = ["0000fff0-0000-1000-8000-00805f9b34fb", "0000fff2-0000-1000-8000-00805f9b34fb", "0000fff1-0000-1000-8000-00805f9b34fb"];
+// Other OBD adapters use other Bluetooth layouts: [service, write characteristic, notify characteristic]. Any service Chrome may open
+// has to be named up front, so every layout OBD adapters are known to use is listed; anything else is found by looking (connectGatt).
+const BLE_LAYOUTS = [
+  NORDIC, FFF0,
+  ["0000ffe0-0000-1000-8000-00805f9b34fb", "0000ffe1-0000-1000-8000-00805f9b34fb", "0000ffe1-0000-1000-8000-00805f9b34fb"],
+  ["000018f0-0000-1000-8000-00805f9b34fb", "00002af1-0000-1000-8000-00805f9b34fb", "00002af0-0000-1000-8000-00805f9b34fb"],
+  ["e7810a71-73ae-499d-8c15-faa9aef0c3f2", "bef8d6c9-9c21-4c9e-b632-bd58c1009f9f", "bef8d6c9-9c21-4c9e-b632-bd58c1009f9f"],
+];
+const BLE_SERVICES = [...BLE_LAYOUTS.map((l) => l[0]), "0000ffb0-0000-1000-8000-00805f9b34fb", "0000fee7-0000-1000-8000-00805f9b34fb",
+  "0000ae30-0000-1000-8000-00805f9b34fb", "0000fff8-0000-1000-8000-00805f9b34fb"];
+let bleSvc = "";   // which layout this adapter turned out to use (shown in 🐞 debug info)
 const decoder = new TextDecoder();
 let device = null, rxChar = null, txChar = null, connected = false;
 let buf = "", pending = null;
@@ -5711,7 +5724,7 @@ function flushLog(force) {
   sendValue({ type: "log", id: "log-" + now, entries: LOGQ.splice(0) });
 }
 function debugSnapshot() {
-  return { connected, isCan, protocol: baseProto, baseHeader, batchOK, fastOK, adapter: device && device.name,
+  return { connected, isCan, protocol: baseProto, baseHeader, batchOK, fastOK, adapter: device && device.name, bleService: bleSvc,
     pidsPolled: active.length, oemSource: typeof oemSourceName === "function" ? oemSourceName() : "", oemChecked: oemCmds.filter((c) => c.state !== "new").length,
     oemTotal: oemCmds.length, oemFound, modulesAnswered: modResults.length, vin: vinRead, codes: dtcs.stored, profile: profile(),
     userAgent: navigator.userAgent, trace: TRACE.slice(-80) };
@@ -8306,9 +8319,25 @@ async function onDisconnect() {
 
 async function connectGatt() {
   const server = await device.gatt.connect();
-  let svc;
-  try { svc = await server.getPrimaryService(NORDIC[0]); rxChar = await svc.getCharacteristic(NORDIC[1]); txChar = await svc.getCharacteristic(NORDIC[2]); }
-  catch (_) { svc = await server.getPrimaryService(FFF0[0]); rxChar = await svc.getCharacteristic(FFF0[1]); txChar = await svc.getCharacteristic(FFF0[2]); }
+  let found = null;
+  for (const [s, w, n] of BLE_LAYOUTS) {   // the layouts we know, by name
+    try { const svc = await server.getPrimaryService(s); found = [await svc.getCharacteristic(w), await svc.getCharacteristic(n), s]; break; } catch (_) {}
+  }
+  if (!found) {   // anything else: look through what the adapter offers for one channel to write to and one that sends replies
+    const seen = [], props = (c) => ["read", "write", "writeWithoutResponse", "notify", "indicate"].filter((k) => c.properties[k]).join("/");
+    let svcs = []; try { svcs = await server.getPrimaryServices(); } catch (_) {}
+    for (const svc of svcs) {
+      let chars = []; try { chars = await svc.getCharacteristics(); } catch (_) {}
+      seen.push(svc.uuid + " {" + chars.map((c) => c.uuid + " " + props(c)).join(", ") + "}");
+      const n = chars.find((c) => c.properties.notify || c.properties.indicate), w = chars.find((c) => c.properties.writeWithoutResponse || c.properties.write);
+      if (n && w) { found = [w, n, svc.uuid]; break; }
+    }
+    if (!found) {
+      logEvent("scanner", "Connect", "Unknown adapter Bluetooth layout on " + (device.name || "adapter"), seen.join("\n") || "no services Chrome is allowed to open");
+      throw new Error("This adapter uses a Bluetooth layout the app doesn't know yet — the details were saved to the problem log.");
+    }
+  }
+  [rxChar, txChar, bleSvc] = found;
   await txChar.startNotifications();
   txChar.removeEventListener("characteristicvaluechanged", onData);
   txChar.addEventListener("characteristicvaluechanged", onData);
@@ -8364,7 +8393,7 @@ $("bleBtn").addEventListener("click", async () => {
       log("Opening Bluetooth picker…");
       device = await navigator.bluetooth.requestDevice({
         filters: [{ namePrefix: "VEEPEAK" }, { namePrefix: "OBD" }, { namePrefix: "IOS-Vlink" }, { namePrefix: "vLink" }, { namePrefix: "Vgate" }, { namePrefix: "ELM" }],
-        optionalServices: [NORDIC[0], FFF0[0]],
+        optionalServices: BLE_SERVICES,
       });
       device.addEventListener("gattserverdisconnected", onDisconnect);
     }
